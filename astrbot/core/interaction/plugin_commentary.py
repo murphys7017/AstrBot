@@ -64,7 +64,10 @@ class PluginCommentary:
 
 
 def plugin_commentary_for(event: AstrMessageEvent) -> PluginCommentary | None:
-    request = event.get_extra(_EXTRA_KEY)
+    get_extra = getattr(event, "get_extra", None)
+    if not callable(get_extra):
+        return None
+    request = get_extra(_EXTRA_KEY)
     if isinstance(request, PluginCommentary) and request.event is event:
         return request
     return None

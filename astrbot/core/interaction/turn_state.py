@@ -157,7 +157,6 @@ class InteractionStreamState:
     observation_count: int = 0
     observation_tasks: list[asyncio.Task[Any]] = field(default_factory=list)
     observation_failures: list[str] = field(default_factory=list)
-    active: bool = False
     result_consumed: bool = False
     interjections_emitted: int = 0
     requested: bool = False
@@ -491,10 +490,15 @@ def build_interaction_turn_reply(
 
 
 def get_interaction_turn_state(event) -> InteractionTurnState | None:
+    if event is None:
+        return None
     state = getattr(event, "_interaction_turn_state", None)
     if isinstance(state, InteractionTurnState):
         return state
-    state = event.get_extra(INTERACTION_TURN_STATE_EXTRA_KEY)
+    get_extra = getattr(event, "get_extra", None)
+    if not callable(get_extra):
+        return None
+    state = get_extra(INTERACTION_TURN_STATE_EXTRA_KEY)
     if isinstance(state, InteractionTurnState):
         # Read legacy events and promote them to the typed owner.  This is a
         # one-way compatibility bridge; new writes go through private storage.
@@ -710,6 +714,7 @@ def get_interaction_turn_persona_stream_state(event) -> InteractionStreamState |
         stream.published = bool(
             event.get_extra("_interaction_persona_segment_stream_published", False)
         )
+        stream.compatibility_state_initialized = True
     return stream
 
 

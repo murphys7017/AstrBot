@@ -19,22 +19,40 @@ DEFAULT_PERSONA_STREAM_SAFE_PLUGINS = frozenset(
 )
 
 
+def _get_event_extra(event: Any, key: str, default: Any = None) -> Any:
+    get_extra = getattr(event, "get_extra", None)
+    if not callable(get_extra):
+        return default
+    return get_extra(key, default)
+
+
 def is_olv_persona_stream(event: Any, *, include_finished: bool = False) -> bool:
+    if event is None:
+        return False
     from astrbot.core.interaction.turn_state import (
         get_interaction_turn_persona_stream_state,
     )
 
     get_platform_name = getattr(event, "get_platform_name", None)
     stream_state = get_interaction_turn_persona_stream_state(event)
+    active = (
+        stream_state.active
+        if stream_state is not None
+        else _get_event_extra(event, "_interaction_persona_segment_stream_active", False)
+    )
+    status = (
+        stream_state.status
+        if stream_state is not None
+        else _get_event_extra(event, "_interaction_persona_segment_stream_status")
+    )
     return (
         callable(get_platform_name)
         and str(get_platform_name() or "").lower() == "olv_pet_adapter"
         and (
-            (stream_state.active if stream_state is not None else event.get_extra("_interaction_persona_segment_stream_active", False)) is True
+            active is True
             or (
                 include_finished
-                and (stream_state.status if stream_state is not None else event.get_extra("_interaction_persona_segment_stream_status"))
-                in {"completed", "incomplete", "failed", "cancelled"}
+                and status in {"completed", "incomplete", "failed", "cancelled"}
             )
         )
     )
@@ -42,13 +60,25 @@ def is_olv_persona_stream(event: Any, *, include_finished: bool = False) -> bool
 
 def is_olv_persona_stream_scope(event: Any) -> bool:
     """Return whether this turn requested the OLV stream hook isolation scope."""
+    if event is None:
+        return False
     get_platform_name = getattr(event, "get_platform_name", None)
+    from astrbot.core.interaction.turn_state import (
+        get_interaction_turn_persona_stream_state,
+    )
+
+    stream_state = get_interaction_turn_persona_stream_state(event)
+    requested = (
+        stream_state.requested
+        if stream_state is not None
+        else _get_event_extra(
+            event, "_interaction_persona_segment_stream_requested", False
+        )
+    )
     return (
         callable(get_platform_name)
         and str(get_platform_name() or "").lower() == "olv_pet_adapter"
-        and event.get_extra(
-            "_interaction_persona_segment_stream_requested", False
-        ) is True
+        and requested is True
     )
 
 
@@ -71,17 +101,29 @@ def skip_incompatible_stream_capability(
         )
     if not in_scope or compatible:
         return False
-    skipped = event.get_extra(SKIPPED_CAPABILITIES_EXTRA_KEY)
-    if skipped is None:
-        skipped = set()
-        event.set_extra(SKIPPED_CAPABILITIES_EXTRA_KEY, skipped)
+    from astrbot.core.interaction.turn_state import get_interaction_turn_state
+
+    turn_state = get_interaction_turn_state(event)
+    if turn_state is not None:
+        skipped = turn_state.stream_state.skipped_capabilities
+    else:
+        skipped = _get_event_extra(event, SKIPPED_CAPABILITIES_EXTRA_KEY)
+        if skipped is None:
+            skipped = set()
+            set_extra = getattr(event, "set_extra", None)
+            if callable(set_extra):
+                set_extra(SKIPPED_CAPABILITIES_EXTRA_KEY, skipped)
     identity = (kind, name)
     if identity not in skipped:
         skipped.add(identity)
+        if turn_state is not None:
+            set_extra = getattr(event, "set_extra", None)
+            if callable(set_extra):
+                set_extra(SKIPPED_CAPABILITIES_EXTRA_KEY, set(skipped))
         logger.debug(
             "DIAG persona_stream.plugin_skipped: turn_id=%s kind=%s name=%s "
             "reason=stream_incompatible action=continue_core_dialogue",
-            event.get_extra("_turn_id", ""),
+            _get_event_extra(event, "_turn_id", ""),
             kind,
             name,
         )

@@ -109,6 +109,7 @@ from .turn_state import (
     get_interaction_turn_finalized_material,
     get_interaction_turn_immediate_persona_segments,
     get_interaction_turn_immediate_reply,
+    get_interaction_turn_persona_stream_state,
     get_interaction_turn_plugin_output_transaction,
     get_interaction_turn_runtime_config,
     get_interaction_turn_state,
@@ -120,15 +121,14 @@ from .turn_state import (
     get_interaction_turn_tool_stage_observation_records,
     get_interaction_turn_tool_stage_observation_state,
     get_interaction_turn_visible_outputs,
-    get_interaction_turn_persona_stream_state,
     has_interaction_turn_core_streaming_result_consumed,
     has_interaction_turn_final_output_claimed,
     is_interaction_turn_completed,
     is_interaction_turn_core_streaming_active,
-    is_interaction_turn_protocol_core_bypass,
     is_interaction_turn_emitting_immediate_reply,
     is_interaction_turn_finalization_deferred,
     is_interaction_turn_pipeline_output_suppressed,
+    is_interaction_turn_protocol_core_bypass,
     mark_interaction_turn_cancelled,
     mark_interaction_turn_core_streaming_result_consumed,
     mark_interaction_turn_failed,
@@ -150,10 +150,10 @@ from .turn_state import (
     set_interaction_turn_finalized_material,
     set_interaction_turn_immediate_persona_state,
     set_interaction_turn_immediate_reply,
+    set_interaction_turn_persona_stream_state,
     set_interaction_turn_pipeline_output_suppressed,
     set_interaction_turn_plugin_output_metadata,
     set_interaction_turn_plugin_output_transaction,
-    set_interaction_turn_persona_stream_state,
     set_interaction_turn_stream_observation_count,
     set_interaction_turn_tool_stage_observation_records,
     update_interaction_turn_stream_buffer,
@@ -482,15 +482,7 @@ class InteractionOutputController:
 
     @staticmethod
     def _uses_task_stream(event: AstrMessageEvent) -> bool:
-        get_platform_name = getattr(event, "get_platform_name", None)
-        return (
-            callable(get_platform_name)
-            and str(get_platform_name() or "").lower() == "olv_pet_adapter"
-            and event.get_extra(
-                "_interaction_persona_segment_stream_requested", False
-            )
-            is True
-        )
+        return is_olv_persona_stream_scope(event)
 
     async def _abort_task_stream(
         self, event: AstrMessageEvent, reason: str, *, cancelled: bool = False,
@@ -570,15 +562,7 @@ class InteractionOutputController:
         message_kind: str = "immediate_reply",
     ) -> PersonaSegmentStreamOutcome:
         self._ensure_persona_segment_stream_compatible(event)
-        is_olv_segment_stream = (
-            str(event.get_platform_name() or "").lower() == "olv_pet_adapter"
-            and bool(
-                event.get_extra(
-                    "_interaction_persona_segment_stream_requested",
-                    False,
-                )
-            )
-        )
+        is_olv_segment_stream = is_olv_persona_stream_scope(event)
         options = self._resolve_outbound_options(event)
         use_tts = (
             options.tts_enabled
@@ -2060,21 +2044,11 @@ class InteractionOutputController:
         event: AstrMessageEvent,
     ) -> None:
         platform_name = str(event.get_platform_name() or "").lower()
-        is_olv_segment_stream = (
-            platform_name == "olv_pet_adapter"
-            and bool(
-                event.get_extra(
-                    "_interaction_persona_segment_stream_requested",
-                    False,
-                )
-            )
-        )
+        is_olv_segment_stream = is_olv_persona_stream_scope(event)
         if platform_name == "webchat":
             if not callable(getattr(event, "send_interaction_streaming", None)):
                 raise InteractionExpressionError("persona_stream_output_unsupported")
-        elif platform_name == "olv_pet_adapter" and bool(
-            event.get_extra("_interaction_persona_segment_stream_requested", False)
-        ):
+        elif platform_name == "olv_pet_adapter" and is_olv_segment_stream:
             if not all(
                 callable(getattr(event, method, None))
                 for method in (

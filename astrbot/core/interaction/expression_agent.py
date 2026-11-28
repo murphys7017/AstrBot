@@ -40,6 +40,7 @@ from astrbot.core.output_contract import CompiledOutputContract, OutputContract
 from astrbot.core.persona_stream_policy import is_olv_persona_stream_scope
 from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.plugin_admission import is_hard_contribution
 from astrbot.core.plugin_runtime import (
     PLUGIN_RUNTIME_TARGET_PERSONAL_EXPRESSION,
     plugin_supports_runtime_target,
@@ -782,17 +783,7 @@ class InteractionExpressionAgent:
             EventType.OnAgentDoneEvent,
             EventType.OnPersonaExpressionResultEvent,
         )
-        get_platform_name = getattr(event, "get_platform_name", None)
-        olv_segment_stream_requested = (
-            callable(get_platform_name)
-            and str(get_platform_name() or "").lower() == "olv_pet_adapter"
-            and bool(
-                event.get_extra(
-                    "_interaction_persona_segment_stream_requested",
-                    False,
-                )
-            )
-        )
+        olv_segment_stream_requested = is_olv_persona_stream_scope(event)
         incompatible_handlers = [
             handler
             for event_type in incompatible_hooks
@@ -3092,14 +3083,15 @@ def _resolve_persona_expression_context_view(
 ) -> PromptContextView:
     get_platform_name = getattr(event, "get_platform_name", None)
     get_extra = getattr(event, "get_extra", None)
+    stream_state = get_interaction_turn_persona_stream_state(event)
     if (
         callable(get_platform_name)
         and str(get_platform_name() or "").lower() == "olv_pet_adapter"
         and callable(get_extra)
         and bool(
-            (get_interaction_turn_persona_stream_state(event).active
-             if get_interaction_turn_persona_stream_state(event) is not None
-             else get_extra("_interaction_persona_segment_stream_active", False))
+            stream_state.active
+            if stream_state is not None
+            else get_extra("_interaction_persona_segment_stream_active", False)
         )
     ):
         return PromptContextView.OLV_STREAM

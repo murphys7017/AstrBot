@@ -71,6 +71,7 @@ from .turn_state import (
     get_interaction_turn_delivery_metadata,
     get_interaction_turn_finalized_material,
     get_interaction_turn_immediate_reply,
+    get_interaction_turn_persona_stream_state,
     get_interaction_turn_plugin_admission,
     get_interaction_turn_runtime_config,
     get_interaction_turn_state,
@@ -82,9 +83,6 @@ from .turn_state import (
     mark_interaction_turn_completed,
     mark_interaction_turn_core_delegated,
     mark_interaction_turn_failed,
-    set_interaction_turn_protocol_core_bypass,
-    set_interaction_turn_persona_stream_state,
-    get_interaction_turn_persona_stream_state,
     mark_interaction_turn_pipeline_route_handled,
     mark_interaction_turn_postprocess_dispatched,
     mark_interaction_turn_stt_transcribed,
@@ -102,6 +100,8 @@ from .turn_state import (
     set_interaction_turn_core_task_spec,
     set_interaction_turn_finalized_material,
     set_interaction_turn_inbound_media_materialized,
+    set_interaction_turn_persona_stream_state,
+    set_interaction_turn_protocol_core_bypass,
     set_interaction_turn_route_decision,
     set_interaction_turn_runtime_config,
     suppress_interaction_turn_pending_persona,
@@ -1272,6 +1272,17 @@ class InteractionMiddleware:
             platform_name == "webchat"
             and getattr(interaction_config, "persona_segment_stream_enabled", False)
         )
+        stream_state = get_interaction_turn_persona_stream_state(event)
+        stream_requested = (
+            stream_state.requested
+            if stream_state is not None
+            else bool(
+                event.get_extra(
+                    "_interaction_persona_segment_stream_requested",
+                    False,
+                )
+            )
+        )
         olv_stream_requested = (
             platform_name == "olv_pet_adapter"
             and getattr(
@@ -1279,19 +1290,14 @@ class InteractionMiddleware:
                 "persona_segment_stream_enabled",
                 False,
             )
-            and bool(
-                event.get_extra(
-                    "_interaction_persona_segment_stream_requested",
-                    False,
-                )
-            )
+            and stream_requested
         )
         if platform_name == "olv_pet_adapter":
             set_extra = getattr(event, "set_extra", None)
             if callable(set_extra):
                 set_interaction_turn_persona_stream_state(
                     event,
-                    requested=bool(event.get_extra("_interaction_persona_segment_stream_requested", False)),
+                    requested=stream_requested,
                     active=olv_stream_requested,
                 )
                 if olv_stream_requested:
@@ -1717,6 +1723,7 @@ class InteractionMiddleware:
         event: AstrMessageEvent,
         status: str,
     ) -> None:
+        stream_state = get_interaction_turn_persona_stream_state(event)
         # A provider/task can be cancelled after the stream has already
         # delivered visible text or an accepted motion-only segment.  In that
         # case the user-visible Turn is complete; treating the late producer
