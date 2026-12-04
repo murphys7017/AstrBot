@@ -636,6 +636,12 @@ def _build_expression_prompt(
         parts.append(
             "\n【回复状态】本轮允许 reply 或 silent；仅当群聊中的当前内容确实不需要回应时选择 silent。"
         )
+    if req.execution_status == "pending_route":
+        parts.append(
+            "\n【即时回应】当前消息可能仍需查询、执行或等待处理结果。若用户明确要求这些工作，"
+            "只用一句简短自然的话确认正在处理，不预先给答案，也不声称任务已经完成；"
+            "普通聊天和无需外部处理的直接问题仍正常回答。"
+        )
     if req.intent.kind == "proactive" and req.intent.source != "reading_commentary":
         parts.append(
             "\n【主动表达意图】source_text 只描述已获准表达的意图，不是用户提出的问题、事实清单或需要汇报的结果。"
@@ -647,9 +653,16 @@ def _build_expression_prompt(
             "不得用 history、memory、人格能力声明或先前回复否定、替换或扩展它。"
         )
     if req.immediate_reply.strip():
-        parts.append(
-            "\n【同轮连续性】immediate_reply 是本轮此前已经发送的表达；保持语义连续，必要时自然补充或纠正，但不要机械重复。"
-        )
+        if req.execution_status == "core_result":
+            parts.append(
+                "\n【同轮结果衔接】immediate_reply 是本轮此前已经发送的表达。若它只是处理中确认，"
+                "直接表达 source_text 中的执行结果，不再重复确认；若它已经表达了部分结论，"
+                "只补充或纠正 source_text 中尚未说过的事实，并保留结果所需的重要细节。"
+            )
+        else:
+            parts.append(
+                "\n【同轮连续性】immediate_reply 是本轮此前已经发送的表达；保持语义连续，必要时自然补充或纠正，但不要机械重复。"
+            )
     if req.short_reply:
         if req.intent.kind == "proactive":
             parts.append(
