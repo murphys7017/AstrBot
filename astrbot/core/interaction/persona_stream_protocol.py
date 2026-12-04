@@ -57,11 +57,13 @@ def build_persona_segment_stream_prompt(
         '最后必须且只能输出 {"record":"finish","effect_calls":[]}。'
         "每个 JSON 对象中的字段名只能出现一次；禁止重复键。"
         "同一 segment 内的 speech_delta 按原文顺序拼接。"
+        "每个 segment 都必须包含非空文本：至少输出一条 speech_delta，且拼接后的文本去除首尾空白后不得为空。"
+        "禁止只输出动作而没有对应文本的 segment；不要为了动作单独创建 segment。"
         "reply 时输出 Persona segment；silent 时只输出 header 和 finish，不输出 segment。"
         "effect_calls 必须为空；不要调用工具。"
         + (
-            "reply 时允许纯动作回复：可以不输出 speech_delta，但至少一段必须包含动作。"
-            if allow_action_only else "reply 时必须包含非空语音文本。"
+            "即使调用方允许无语音的动作型回复，此流式协议仍要求每个动作附着在有非空文本的 segment 上。"
+            if allow_action_only else "reply 时必须包含非空文本，每个 segment 均必须有非空文本。"
         )
         + "\n以下是完整 JSONL 格式示例；文本、动作和情绪按本轮事实生成，不要复述示例内容：\n"
         + example

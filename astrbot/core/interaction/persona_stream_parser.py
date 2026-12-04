@@ -40,6 +40,8 @@ class PersonaSegmentStreamParser:
         self._turn_action: PersonalResponseAction | None = None
         self._segments: list[PersonaExpressionSegment] = []
         self._current_segment: PersonaExpressionSegment | None = None
+        self._pending_segment_start: dict[str, Any] | None = None
+        self._pending_speech_deltas: list[dict[str, Any]] = []
         self._delta_index = 0
         self._finished = False
         self._last_record_shape: dict[str, Any] = {}
@@ -63,9 +65,10 @@ class PersonaSegmentStreamParser:
     def feed(self, text: str) -> list[dict[str, Any]]:
         events = []
         for line in self._append_text(text):
-            event = self._consume_line(line)
-            if event is not None and event.get("type") != "finish":
-                events.append(event)
+            events.extend(
+                event for event in self._consume_line(line)
+                if event.get("type") != "finish"
+            )
         return events
 
     async def feed_async(self, text: str, *, plugin_context, event, final: bool = False):
@@ -87,9 +90,9 @@ class PersonaSegmentStreamParser:
                     )
                     if parsed_record is None:
                         raise InteractionExpressionError("persona_stream_invalid_json") from None
-            record = self._consume_line(line, parsed_record=parsed_record)
-            if record is not None and record.get("type") != "finish":
-                yield record
+            for record in self._consume_line(line, parsed_record=parsed_record):
+                if record.get("type") != "finish":
+                    yield record
 
     def recover_normal_end(self) -> list[dict[str, Any]]:
         """Close existing content after a verified normal Provider stop only."""
@@ -97,11 +100,12 @@ class PersonaSegmentStreamParser:
             return []
         events = []
         if self._current_segment is not None:
-            if not self._current_segment.speech:
-                return []
-            event = self._consume_line('{"record":"segment_end"}')
-            if event is not None:
-                events.append(event)
+            if not self._current_segment.speech.strip():
+                self._current_segment = None
+                self._pending_segment_start = None
+                self._pending_speech_deltas.clear()
+            else:
+                events.extend(self._consume_line('{"record":"segment_end"}'))
         if not self._segments and self._turn_action is not PersonalResponseAction.SILENT:
             return []
         self._consume_line('{"record":"finish","effect_calls":[]}')
@@ -109,9 +113,9 @@ class PersonaSegmentStreamParser:
 
     def finish(self) -> PersonaExpressionResult:
         if self._buffer:
-            event = self._consume_line(self._buffer)
+            events = self._consume_line(self._buffer)
             self._buffer = ""
-            if event is not None and event.get("type") == "finish":
+            if any(event.get("type") == "finish" for event in events):
                 self._finished = True
         if not self._finished:
             raise InteractionExpressionError("persona_stream_missing_finish")
@@ -156,12 +160,12 @@ class PersonaSegmentStreamParser:
         line: str,
         *,
         parsed_record: object = _UNPARSED_STREAM_RECORD,
-    ) -> dict[str, Any] | None:
+    ) -> list[dict[str, Any]]:
         if len(line) > self.MAX_RECORD_CHARS:
             raise InteractionExpressionError("persona_stream_record_too_large")
         if not line.strip():
             # Blank separators carry no record and must not cancel the turn.
-            return None
+            return []
         self._record_count += 1
         self._last_record_shape = {}
         if self._record_count > self.MAX_RECORDS:
@@ -219,7 +223,7 @@ class PersonaSegmentStreamParser:
                     "persona_stream_disallowed_turn_action"
                 )
             self._turn_action = action
-            return {"type": "header", "turn_action": action.value}
+            return [{"type": "header", "turn_action": action.value}]
 
         if record_type == "header":
             raise InteractionExpressionError("persona_stream_duplicate_header")
@@ -242,12 +246,14 @@ class PersonaSegmentStreamParser:
                 },
                 discard_invalid_actions=True,
             )
-            return {
+            self._pending_segment_start = {
                 "type": "segment_start",
                 "segment_index": len(self._segments),
                 "actions": list(self._current_segment.actions),
                 "tendency": dict(self._current_segment.tendency),
             }
+            self._pending_speech_deltas.clear()
+            return []
         if record_type == "speech_delta":
             if self._current_segment is None:
                 raise InteractionExpressionError("persona_stream_delta_outside_segment")
@@ -264,24 +270,40 @@ class PersonaSegmentStreamParser:
                 "text": delta,
             }
             self._delta_index += 1
-            return event
+            if self._pending_segment_start is not None:
+                self._pending_speech_deltas.append(event)
+                if not self._current_segment.speech.strip():
+                    return []
+                events = [self._pending_segment_start, *self._pending_speech_deltas]
+                self._pending_segment_start = None
+                self._pending_speech_deltas.clear()
+                return events
+            return [event]
         if record_type == "segment_end":
             if self._current_segment is None:
                 raise InteractionExpressionError("persona_stream_end_without_segment")
             if set(record) != {"record"}:
                 raise InteractionExpressionError("persona_stream_invalid_segment_end")
+            if not self._current_segment.speech.strip():
+                self._current_segment = None
+                self._pending_segment_start = None
+                self._pending_speech_deltas.clear()
+                self._delta_index = 0
+                return []
             segment = self._validation.validate_segment(
                 self._current_segment.to_mapping(),
                 discard_invalid_actions=True,
             )
             self._segments.append(segment)
             self._current_segment = None
+            self._pending_segment_start = None
+            self._pending_speech_deltas.clear()
             self._delta_index = 0
-            return {
+            return [{
                 "type": "segment_end",
                 "segment_index": len(self._segments) - 1,
                 "segment": segment.to_mapping(),
-            }
+            }]
         if record_type == "finish":
             if self._current_segment is not None:
                 raise InteractionExpressionError("persona_stream_unclosed_segment")
@@ -290,7 +312,7 @@ class PersonaSegmentStreamParser:
             if record.get("effect_calls") != []:
                 raise InteractionExpressionError("persona_stream_effects_unsupported")
             self._finished = True
-            return {"type": "finish", "segment_count": len(self._segments)}
+            return [{"type": "finish", "segment_count": len(self._segments)}]
         raise InteractionExpressionError("persona_stream_unknown_record")
 
     @staticmethod

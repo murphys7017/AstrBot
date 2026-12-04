@@ -236,6 +236,41 @@ def test_persona_segment_stream_parser_rejects_empty_reply():
         parser.finish()
 
 
+def test_persona_segment_stream_discards_empty_segments_before_emitting_intent():
+    tendency = dict.fromkeys(PERSONA_TENDENCY_DIMENSIONS, 0)
+    parser = PersonaSegmentStreamParser(
+        PersonaExpressionRequest(require_turn_action=True)
+    )
+    records = [
+        {"record": "header", "turn_action": "reply"},
+        {"record": "segment_start", "actions": ["上下点头"], "tendency": tendency},
+        {"record": "speech_delta", "text": " \n"},
+        {"record": "segment_end"},
+        {"record": "segment_start", "actions": [], "tendency": tendency},
+        {"record": "speech_delta", "text": "你好。"},
+        {"record": "segment_end"},
+        {"record": "finish", "effect_calls": []},
+    ]
+
+    emitted = []
+    for record in records:
+        emitted.extend(parser.feed(json.dumps(record, ensure_ascii=False) + "\n"))
+
+    result = parser.finish()
+
+    assert [event["type"] for event in emitted] == [
+        "header", "segment_start", "speech_delta", "segment_end",
+    ]
+    assert emitted[1]["actions"] == []
+    assert result.segment_mappings == (
+        {
+            "speech": "你好。",
+            "actions": [],
+            "tendency": tendency,
+        },
+    )
+
+
 def test_persona_segment_stream_parser_rejects_core_route_action():
     parser = PersonaSegmentStreamParser(
         PersonaExpressionRequest(require_turn_action=True)
