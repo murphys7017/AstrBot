@@ -66,6 +66,7 @@ class RuntimeObservationSensorHandle:
         coalesce_key: str | None = None,
         correlation_id: str | None = None,
         cancel_event: asyncio.Event | None = None,
+        cancel_on_user_input: bool = False,
     ) -> ObservationAdmissionResult | None:
         """Submit one fact to the existing Personal Runtime Observation Inbox.
 
@@ -73,6 +74,8 @@ class RuntimeObservationSensorHandle:
         are facts rather than messages: do not include user text, prompts, or
         final reply material. Expiry starts at this call, including admission waits.
         Set ``cancel_event`` to discard obsolete queued facts and their actions.
+        Set ``cancel_on_user_input`` when a newer message should withdraw this
+        fact from the same Personal Runtime session.
         """
         if cancel_event is not None and not isinstance(cancel_event, asyncio.Event):
             raise TypeError("cancel_event must be an asyncio.Event")
@@ -85,6 +88,7 @@ class RuntimeObservationSensorHandle:
             _clean_optional_identifier(coalesce_key, field_name="coalesce_key"),
             _clean_optional_identifier(correlation_id, field_name="correlation_id"),
             cancel_event,
+            bool(cancel_on_user_input),
         )
 
 

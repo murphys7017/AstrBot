@@ -90,7 +90,6 @@ from astrbot.core.interaction.types import (
     CoreRouterAction,
     CoreRouterDecision,
     CoreRouterReason,
-    InteractionRouteDecision,
     InteractionRouteMode,
     PersonalResponseAction,
 )
@@ -1545,6 +1544,58 @@ async def _wait_for_observation_evaluation(manager: PersonalRuntimeManager) -> N
             return
         await asyncio.sleep(0.01)
     raise AssertionError("Personal Runtime observation evaluation did not settle")
+
+
+@pytest.mark.asyncio
+async def test_user_input_withdraws_only_opted_in_pending_observations():
+    now = time.time()
+    runtime = PersonalSessionRuntime(
+        PersonalRuntimeKey(
+            config_id="default",
+            persona_id="default",
+            audience_key="demo:FriendMessage:target",
+            privacy_scope="default",
+        ),
+        observation_debounce_seconds=3600,
+    )
+    target = RuntimeObservationTarget(
+        platform_id="demo",
+        platform_name="Demo",
+        message_type=MessageType.FRIEND_MESSAGE,
+        session_id="target",
+        support_proactive_message=True,
+        support_personal_runtime=True,
+    )
+    desktop_observation = RuntimeObservation(
+        kind="desktop_changed",
+        source="plugin_sensor:ag99live:desktop_change",
+        occurred_at=now,
+        target_session=target,
+        cancel_on_user_input=True,
+    )
+    unrelated_observation = RuntimeObservation(
+        kind="other_sensor_fact",
+        source="plugin_sensor:other:fact",
+        occurred_at=now,
+        target_session=target,
+    )
+    runtime.submit_observation(desktop_observation, now=now)
+    runtime.submit_observation(unrelated_observation, now=now)
+
+    runtime.bind_turn(now=now + 1, user_input=True)
+
+    assert desktop_observation.cancel_event is not None
+    assert desktop_observation.cancel_event.is_set()
+    assert runtime.observation_inbox.pending_observations == (
+        unrelated_observation,
+    )
+    assert runtime.state.pending_observation_count == 1
+
+    task = runtime.observation_evaluation_task
+    runtime._closing = True
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.asyncio

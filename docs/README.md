@@ -7,9 +7,10 @@
 - [项目身份](./Yakumo/project-identity.md)：项目名称、定位、与 AstrBot 的关系和术语边界。
 - [AG99live 身体运行时](./Yakumo/project-identity.md#ag99live-身体运行时)：桌面表现端、Adapter 边界和配套源码仓库。
 - [架构索引](./Yakumo/README.md)：当前模块边界与推荐阅读顺序。
-- [架构同步基线](./Yakumo/dev/architecture-sync-2026-10-31.md)：最近源码重构后的 Persona、JSON 和流式协议边界。
+- [架构同步历史快照](./Yakumo/dev/architecture-sync-2026-10-31.md)：保留 2026-10-31 的 Persona、JSON 和流式协议重构记录，不作为当前实现基线。
 - [当前状态](./Yakumo/current-state.md)：以代码为依据的实现事实。
 - [模块索引](./Yakumo/modules/README.md)：Interaction、Prompt、Runtime 等模块说明。
+- [Dashboard FastAPI 迁移与验收状态](./Yakumo/dev/fastapi-migration/README.md)：当前实现、历史接口基线和仍待完成的现场验收。
 - [Memory](./Yakumo/dev/memory/index.md)：记忆系统的边界与进度。
 
 `docs/Yakumo` 是 AG99 当前运行时的 canonical 文档入口。`current-state.md` 和模块文档描述已经存在的代码；`dev/`、`target-state.md` 及带有 plan/design 标记的页面描述设计或后续工作。

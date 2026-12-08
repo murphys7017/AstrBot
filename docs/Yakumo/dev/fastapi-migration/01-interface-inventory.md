@@ -1,6 +1,8 @@
 # 接口差异与文件映射
 
-本表对照 [总纲](./README.md) 中固定的本地和官方基线。只做静态源码盘点，不表示目标接口已经实现或运行验证。
+> 本文记录 2026-10-01 迁移前 Quart 源码基线及当时的接口差异。“当前模块”等表述均指该固定基线，不代表当前源码。FastAPI 实现已经进入当前 `master`，实际验收状态见[总纲](./README.md)和[验收页](./02-acceptance.md)。
+
+本表对照 [总纲](./README.md) 中固定的迁移前本地基线和官方基线。它是静态源码盘点，不代表当前路由目录结构。
 
 ## 1. 盘点口径
 
@@ -16,7 +18,7 @@
 
 ## 2. 功能域与目标文件
 
-当前模块均位于 `astrbot/dashboard/routes/`；目标文件采用官方 `astrbot/dashboard/api/`、`services/` 的命名。目标列是规划，当前工作区尚未生成这些文件。
+迁移前模块位于 `astrbot/dashboard/routes/`；目标列采用官方 `astrbot/dashboard/api/`、`services/` 的命名。当前源码已经包含 `api/` 与 `services/`，实施进度和未验收边界见[检查点记录](./03-progress.md)。
 
 | 当前模块 / HTTP 声明数 | 代表入口 | 官方目标 API / Service | 本地迁移重点 |
 | --- | --- | --- | --- |
@@ -73,7 +75,7 @@
 
 ### D4：Pages 的后端与前端闭环
 
-当前已有 `pages/<name>/index.html` 扫描、受限资源 URL、Bridge SDK、sandbox iframe、卡片与侧栏入口；但 `dashboard/src/router/MainRoutes.ts` 缺少被调用的 `PluginPage` 路由，详情页没有多页面入口。
+迁移前已有 `pages/<name>/index.html` 扫描、受限资源 URL、Bridge SDK、sandbox iframe、卡片与侧栏入口，但缺少被调用的 `PluginPage` 路由和详情页多页面入口。当前源码已实现插件 Pages 路由和页面选择入口，浏览器及长时间资源令牌验收仍需完成。
 
 迁移方法：`plugin_page_auth.py` 改为接收显式请求数据，不再依赖 Quart 全局 request；旧 Pages 路径和 Bridge 协议先保持兼容。前端注册 `PluginPage` 路由，在 `PluginDetailPage.vue` 添加紧凑页面选择，复核 `PluginPagePage.vue` 的高度、滚动和空/禁用状态。插件资源令牌只授权对应资源，不授权插件管理 API。
 
@@ -91,7 +93,9 @@
 
 迁移方法：在装配处适配真实对象名，不顺带重命名整个 Core。按 Adapter 单独检查请求/响应契约；新旧框架间不能损坏签名验证原文。检查 Slack、QQ 官方、企业微信、企微 AI Bot、微信公众号等独立服务，未迁移完前保留 Quart 依赖。
 
-## 4. 基础文件具体改法
+## 4. 原计划中的文件映射
+
+以下文件表记录迁移时预定的修改位置。它描述实施方案，不是当前待修改清单。
 
 | 文件 | 计划中的改法 |
 | --- | --- |
@@ -109,10 +113,8 @@
 | `dashboard/src/api/*` | 暂不全量切换；后台稳定后再单独迁移 typed client，避免与框架切换捆绑 |
 | `tests/test_dashboard.py` 等现有边界测试 | 改造框架相关 fixture，保留对公开行为的断言；不因测试依赖 Quart 就删除测试 |
 
-## 5. P0 尚待补齐
+## 5. 仍需完成的契约核对
 
-- 逐接口核对前端、插件及外部客户端的实际调用；本表的代表入口不足以完成切换。
-- 固定目标依赖版本及后续官方修复列表，本次未刷新远端或安装依赖。
-- 扫描实际插件对 Quart request/Response/上传/SSE 的依赖，不读取或记录凭据和私密内容。
-- 记录原服务真实启动与流式链路结果，区分源码与运行副本。
-- 复核实施时工作区的运行时修改，避免基线漂移；本次没有修改这些文件。
+- `legacy-contract.json` 记录迁移前声明的 235 个 HTTP 方法/路径与 3 个 WebSocket 入口，但不包含所有调用方、载荷和副作用的逐项签收。
+- 继续核对实际插件对旧 Quart request/Response、上传及流式响应的使用，并区分已覆盖的兼容边界与尚未验证的行为。
+- 逐项记录 SSE、真实浏览器、Provider、配置平台回调和生产运行进程验收，不能用隔离 HTTP/WS 冒烟替代。

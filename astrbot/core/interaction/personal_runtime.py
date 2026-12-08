@@ -726,6 +726,7 @@ class PersonalSessionRuntime:
             )
         self.observation_evaluation_task: asyncio.Task[None] | None = None
         self.last_observation_batch: ObservationBatch | None = None
+        self._active_observation_batch: ObservationBatch | None = None
         self.last_observation_gate_result: ObservationGateResult | None = None
         self.last_personal_policy_evaluation: PersonalPolicyEvaluation | None = None
         self._personal_policy_agent: PersonalPolicyAgent | None = None
@@ -777,6 +778,54 @@ class PersonalSessionRuntime:
         self.bound_turn_count += 1
         self.idle_since = None
         self.touch(now=now)
+        if user_input:
+            self._withdraw_observations_on_user_input()
+
+    def _withdraw_observations_on_user_input(self) -> None:
+        pending = self.observation_inbox.pending_observations
+        active = (
+            self._active_observation_batch.observations
+            if self._active_observation_batch is not None
+            else ()
+        )
+        observations = (*pending, *active)
+        withdrawn = tuple(
+            observation
+            for observation in observations
+            if observation.cancel_on_user_input
+        )
+        if not withdrawn:
+            return
+
+        for observation in withdrawn:
+            if observation.cancel_event is not None:
+                observation.cancel_event.set()
+
+        pending_ids = tuple(
+            observation.observation_id
+            for observation in pending
+            if observation.cancel_on_user_input
+        )
+        self.observation_inbox.discard(pending_ids)
+        self._settle_discarded_observation_material()
+        self.state.set_pending_observation_count(self.observation_inbox.pending_count)
+        if self.observation_inbox.pending_count == 0:
+            self._clear_observation_wake()
+            task = self.observation_evaluation_task
+            if (
+                self._active_observation_batch is None
+                and task is not None
+                and not task.done()
+                and task is not asyncio.current_task()
+            ):
+                task.cancel()
+        logger.debug(
+            "Personal Runtime observations withdrawn on user input: "
+            "runtime_key_hash=%s count=%s pending_count=%s",
+            _runtime_key_hash(self.key),
+            len(withdrawn),
+            self.observation_inbox.pending_count,
+        )
 
     def settle_turn(self, *, now: float) -> None:
         self.bound_turn_count = max(0, self.bound_turn_count - 1)
@@ -1003,6 +1052,7 @@ class PersonalSessionRuntime:
         current_task = asyncio.current_task()
         gate_result: ObservationGateResult | None = None
         wake_at: float | None = None
+        batch: ObservationBatch | None = None
         try:
             loop = asyncio.get_running_loop()
             due_at = self._observation_batch_due_at
@@ -1014,6 +1064,7 @@ class PersonalSessionRuntime:
                 runtime_key=self.key,
                 closed_at=closed_at,
             )
+            self._active_observation_batch = batch
             self._settle_discarded_observation_material()
             self.state.set_pending_observation_count(
                 self.observation_inbox.pending_count
@@ -1105,6 +1156,8 @@ class PersonalSessionRuntime:
                     self._settle_observation_batch(batch)
             self.touch(now=closed_at)
         finally:
+            if self._active_observation_batch is batch:
+                self._active_observation_batch = None
             reschedule_requested = self._observation_reschedule_requested
             self._observation_reschedule_requested = False
             if self.observation_evaluation_task is current_task:

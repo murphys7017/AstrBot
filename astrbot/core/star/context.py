@@ -1155,6 +1155,7 @@ class Context:
         coalesce_key: str | None,
         correlation_id: str | None,
         cancel_event: Event | None = None,
+        cancel_on_user_input: bool = False,
     ) -> Any:
         from astrbot.core.interaction.observation import (
             RuntimeObservation,
@@ -1219,6 +1220,7 @@ class Context:
             cancel_event=cancel_event,
             coalesce_key=coalesce_key,
             correlation_id=correlation_id,
+            cancel_on_user_input=cancel_on_user_input,
             target_session=RuntimeObservationTarget(
                 platform_id=target_session.platform_id,
                 platform_name=metadata.name,

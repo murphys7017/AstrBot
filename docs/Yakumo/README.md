@@ -79,11 +79,11 @@ Collector 负责收集事实，Projection 决定 Personal Response Plan、Planne
 
 ## 文档边界
 
-当前架构同步基线：
+当前实现以 [当前状态](current-state.md) 和上方列出的模块文档为准。以下页面用于追溯一次历史架构同步：
 
-- `dev/architecture-sync-2026-10-31.md`
+- `dev/architecture-sync-2026-10-31.md`：记录 2026-10-31 时点的 PersonaContext、Persona Expression 协议分层、JSON 边界和流式协议状态。
 
-该文档记录 Runtime-owned PersonaContext、Persona Expression 协议分层、JSON 边界、流式协议、统一身份和外部长期记忆接入的当前源码位置。历史计划不作为运行时契约。
+该快照中的“当前”均指 2026-10-31 当时的源码状态。后续实现和当前调用边界以源码、当前状态页及模块文档为准。
 
 当前事实：
 
@@ -113,16 +113,15 @@ Memory 子系统：
 ## 阅读顺序
 
 1. `current-state.md`
-2. `dev/architecture-sync-2026-10-31.md`
+2. `modules/README.md`
 3. `消息处理流程详解.md`
-4. `modules/README.md`
-5. `modules/interaction.md`
-6. `modules/prompt.md`
-7. `dev/structured-persona-output/README.md`
-8. `dev/execution-backend-flow.mmd`
-9. `dev/runtime-dependency-structure.mmd`
-10. `target-state.md`
-11. `dev/persona-system-final-goal.md`
+4. `modules/interaction.md`
+5. `modules/prompt.md`
+6. `dev/structured-persona-output/README.md`
+7. `dev/execution-backend-flow.mmd`
+8. `dev/runtime-dependency-structure.mmd`
+9. `target-state.md`
+10. `dev/persona-system-final-goal.md`
 
 ## 维护规则
 

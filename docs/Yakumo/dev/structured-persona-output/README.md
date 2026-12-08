@@ -2,11 +2,12 @@
 
 本文记录 Persona Expression 结构化输出协议和当前实现边界。当前代码事实以本目录的协议文档、[Interaction 模块文档](../../modules/interaction.md)和[通用输出契约文档](../output-contract.md)为准。
 
-当前实现的代码分层见[2026-10-31 架构同步基线](../architecture-sync-2026-10-31.md)：类型、schema、输出契约、校验、codec 和流式解析已经从运行编排中拆开。本文档继续描述业务协议，不再把 `expression_agent.py` 作为所有结构化实现的唯一代码位置。
+当前实现的代码分层以[Interaction 模块文档](../../modules/interaction.md)、[当前状态](../../current-state.md)和源码为准：类型、schema、输出契约、校验、codec 和流式解析已经从运行编排中拆开。[2026-10-31 架构同步历史快照](../architecture-sync-2026-10-31.md)仅记录当时的改造状态。本文档继续描述业务协议，不再把 `expression_agent.py` 作为所有结构化实现的唯一代码位置。
 
 ## 当前状态
 
 - 非流式 N0–N7 与 OLV T0b/T1/T2/T3 已进入当前代码，真实对话性能、M2、动作表现和完整平台链路仍需现场验收。验收入口见 [14 剩余工作与现场验收](14-olv-remaining-work-and-acceptance.md)。
+- Persona JSONL 分段流要求每个 segment 含非空文本。解析器会等到收到非空白 speech 后再发布 `segment_start`，并丢弃空白-only segment；此要求只属于该流式协议，不改变其他路径的 Canonical Result 或 OLV 纯动作能力。
 
 - OLV T0b/T1/T2/T3 已实现并完成局部验证。当前验收以运行日志、实际播放和动作回执为准。
 
@@ -21,7 +22,7 @@
 | 阅读目的 | 文档 |
 | --- | --- |
 | 从当前状态接续工作、现场验收与完成标准 | [14 剩余工作与现场验收](14-olv-remaining-work-and-acceptance.md) |
-| 较早完整段投递设计 | [07 低延迟分段投递](07-low-latency-segment-delivery.md) |
+| Persona speech 分段和 TTS 处理边界 | [05 TTS 与 speech 处理](05-tts-speech-pipeline.md) |
 
 基础协议与原阶段资料：
 

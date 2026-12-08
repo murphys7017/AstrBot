@@ -1,7 +1,9 @@
-# FastAPI migration checkpoints
+# FastAPI migration implementation checkpoints
+
+> Historical implementation log. The migration code later entered the current `master`. Commit `24bd14cf2` is an ancestor of the current source. Statements below about the branch not being merged, production cutover, reserved ports and pending acceptance describe the checkpoint dates, not today's source state. Current status is in [the migration summary](./README.md) and [acceptance matrix](./02-acceptance.md).
 
 Implementation worktree: `codex/fastapi-migration`, based on `ffa462d10`.
-Upstream reference: `26ff7673f`. Production ports 6185 and 6199 are reserved.
+Upstream reference: `26ff7673f`. During the recorded isolated smoke, production ports 6185 and 6199 were left untouched.
 
 ## Status
 

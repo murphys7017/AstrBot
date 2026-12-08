@@ -1,6 +1,6 @@
-# 2026-10-31 架构同步基线
+# 2026-10-31 架构同步历史快照
 
-本文记录当前源码已经落地的结构边界。阅读当前行为时，以本文、[Yakumo 架构入口](../README.md)、[Interaction 模块](../modules/interaction.md)和[Prompt 模块](../modules/prompt.md)为准。已完成的计划和实施记录不作为运行时依据。
+本文保留 2026-10-31 时点的源码结构记录。正文中的“当前”均指该历史日期，不代表当前源码状态。阅读当前行为时，以[当前状态](../current-state.md)、[Yakumo 架构入口](../README.md)、[Interaction 模块](../modules/interaction.md)和[Prompt 模块](../modules/prompt.md)为准。
 
 当前同步基线对应以下本地提交：
 

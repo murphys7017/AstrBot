@@ -47,8 +47,8 @@
 
 普通 `_apply_interaction_tts` 仍逐段合成后返回整条 MessageChain。声明支持段级 finalizer
 与提前 flush 的 OLV 独立动作分支，新增最大并发 2 的 TTS 准备和按段汇合、按序投递。
-源码与边界检查已完成，尚未现场验收，具体条件见
-[低延迟分段投递方案](07-low-latency-segment-delivery.md)。以下为实施与验收边界。
+源码与边界检查已完成，尚未现场验收；OLV 的当前实现与现场条件见
+[剩余工作与现场验收](14-olv-remaining-work-and-acceptance.md)。以下为 Core 分段投递边界。
 
 - Core 保留装饰和插件文本修改流程，先确定最终分段，再将 TTS 物化拆为逐段就绪产物。
   每段保留原 segment_index/count 与 parent_message_id、persona_result_id、message_id、

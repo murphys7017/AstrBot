@@ -89,6 +89,7 @@ class RuntimeObservation:
         default_factory=lambda: MappingProxyType({})
     )
     cancel_event: asyncio.Event | None = field(default=None, repr=False, compare=False)
+    cancel_on_user_input: bool = False
 
     def __post_init__(self) -> None:
         kind = str(self.kind or "").strip()
@@ -126,6 +127,10 @@ class RuntimeObservation:
         )
         object.__setattr__(self, "correlation_id", self.correlation_id or None)
         object.__setattr__(self, "payload", _freeze(self.payload))
+        cancel_on_user_input = bool(self.cancel_on_user_input)
+        object.__setattr__(self, "cancel_on_user_input", cancel_on_user_input)
+        if cancel_on_user_input and self.cancel_event is None:
+            object.__setattr__(self, "cancel_event", asyncio.Event())
 
     def is_current(self, now: float) -> bool:
         return not (

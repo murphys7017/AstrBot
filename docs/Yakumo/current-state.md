@@ -1,9 +1,11 @@
 # Yakumo Current State
 
-> 本页保留实施时间线供追溯；下方带日期的小节是当时的历史快照，不代表现在仍未实现。
-> 当前模块边界以 [架构入口](README.md)、[2026-10-31 架构同步基线](dev/architecture-sync-2026-10-31.md) 和 [Agent Modules](modules/agent.md) 为准。下方带日期的小节保留历史快照。
+> 本页保留实施时间线供追溯；“当前交付补充”和模块文档说明当前状态，其余带日期的实施记录描述各自更新时点。
+> 当前模块边界以 [架构入口](README.md)、本页当前交付补充及 [模块文档](modules/README.md) 为准。2026-10-31 架构同步页只记录该日期的历史状态。
 
-## 2026-10-31 当前架构同步
+## 2026-10-31 架构同步历史快照
+
+以下内容描述 2026-10-31 时点的源码状态，不应作为当前实现说明。
 
 最近一轮结构收口已经落地：
 
@@ -32,6 +34,19 @@ AG99live 的 TypeScript 桌面运行时负责持续开发和表现迭代，C++ �
 
 这组版本信息只表示代码和协议基线，不代表 AG99、TTS、Electron、Live2D、Spout 或真实设备联合验收已经完成。
 
+## Dashboard HTTP 服务
+
+当前 Dashboard 入口使用 FastAPI，并由 Hypercorn 提供 ASGI 服务。路由装配位于 `astrbot/dashboard/api/`，业务服务位于 `astrbot/dashboard/services/`，复用既有 Core、Manager、数据库和插件生命周期。`asgi_runtime.py` 保留有界的 Quart 插件请求/响应兼容适配，它不代表主 Dashboard 仍运行在 Quart。
+
+FastAPI 改造已进入当前 `master` 源码，提交 `24bd14cf2` 完成 Dashboard 与插件页面迁移收口。隔离 HTTP/WS 冒烟和部分边界测试已有记录，配置 Provider、SSE 完整载荷、浏览器操作及实际平台回调仍需目标环境验收。本轮只核对源码和文档，没有检查运行中的服务或部署副本。
+
+## 2026-12-08 当前交付补充
+
+- Core 正在路由处理用户明确要求查询、执行或等待结果的请求时，即时 Persona 使用简短自然的处理中确认，不提前给答案或声称任务完成。Core 结果返回后，Persona 根据本轮已发送的 `immediate_reply` 区分纯处理中确认与已有部分结论，避免机械重复，并补充尚未表达的结果事实。普通聊天和无需外部处理的直接问题仍正常回答。
+- Persona JSONL 分段流要求每个 segment 至少有非空文本。解析器延迟发布 `segment_start`，直到收到非空白 speech，并丢弃只有空白文本的 segment；其动作也不会单独形成流式 segment。该约束只适用于此分段流协议，不改变其他输出路径的 Canonical Result 或 OLV 纯动作能力。
+- `RuntimeObservationSensorHandle.submit(cancel_on_user_input=True)` 可让事实在同一 Personal Runtime 收到真实用户输入时撤回。撤回覆盖 Inbox 中的待处理事实和正在评估的 batch；未启用此选项的事实不受影响。桌面变化与返回电脑事实均启用该选项。
+- OLV 动作更新现在使用连续递增的 `motion_revision` 与固定 `segment_start` 锚点。Adapter 发布累计动作前缀；桌面校验修订顺序和锚点，并沿原动作运行只追加保留已执行前缀的新点。该协议不支持任意替换或多锚点融合，真实 Provider 与 Live2D 验收仍待完成。
+
 ## 2026-10-12 当前交付基线
 
 本节是 2026-10-12 形成的历史快照；其中涉及当时 HEAD 的描述保留用于追溯，当前版本关系以上方 2026-11-12 基线和各仓库源码为准。
@@ -56,7 +71,7 @@ executor factory / `ExecutorRun` / 结果桥”的表述均已过期。
 主动任务均不再让 Native adapter 通过 Event 反查 `CoreExecutionHead`。这解决的是控制端口的
 归属问题，不等于已经有可配置的 executor 选择、通用运行协调、通用结果桥或第二个生产 Body。
 
-当前执行边界以本文件、`architecture-sync-2026-10-31.md`、`target-state.md` 和相关模块文档为准。
+当前执行边界以本文件的现行状态说明、`target-state.md` 和相关模块文档为准。`architecture-sync-2026-10-31.md` 仅保留历史快照。
 关键约束如下：
 
 - `ProviderRequest` 仍是 Native Provider 的目标请求，不能成为任意执行器的公共输入；
@@ -549,7 +564,7 @@ Head 仍是同步入口包装，不包含统一内部队列和可替换 Executor
 - 有排队、执行、跟进中的对话工作或未完成清理时不提交机会，也不提前消耗该用户活动周期。事实有效 5 分钟；新用户输入在 Runtime 绑定、等待 turn 执行权之前撤销旧事实。策略不表达或用户没有回应都不会让同一轮空闲不断重试。
 - 空闲表达可以承接近期话题，也可以结合人格和已知偏好轻量开启新话题。没有合适内容时保持安静；不从沉默推断用户离开、孤独或低落，不重复询问“在吗”或催促回应。
 - `personal_idle_initiation_enabled` 默认关闭，阈值由 `personal_idle_initiation_after_seconds` 控制。Heartbeat 周期决定实际检查时点，因此该值是最早准入时间而非精确触发器。详细加载和验收边界见 [空闲主动接话](../runtime/idle-initiation.md)。
-- `astrbot_plugin_ag99_desktop_awareness` 通过插件 Runtime Sensor 提交 `desktop_changed` 与 `desktop_returned` 事实。它读取 AG99live 通过 Core SnapshotHub 发布的桌面状态，桌面变化仅在插件内以分块 SSIM/颜色差做数学比较；返回来源读取 Presence 快照。AG99live 截图采集默认关闭，插件内变化提交默认开启但没有采集帧时不会产生事实，返回提交默认关闭；两条路径遵循对话优先级并复用同一 Policy。变化图像不进入事实，Personal 仅在视觉请求中按帧引用读取。真实桌面、Windows 锁屏/休眠和语音/动作仍待配套加载验收，细则见 AG99live 文档中心的两份桌面计划。
+- `astrbot_plugin_ag99_desktop_awareness` 通过插件 Runtime Sensor 提交 `desktop_changed` 与 `desktop_returned` 事实。它读取 AG99live 通过 Core SnapshotHub 发布的桌面状态，桌面变化仅在插件内以分块 SSIM/颜色差做数学比较；返回来源读取 Windows Presence 快照。AG99live 截图采集默认关闭；插件内变化提交默认开启但没有采集帧时不会产生事实，返回提交默认关闭。Personal Runtime Gate 在评估时检查运行时忙碌状态，但截图采集仍按 Adapter 配置间隔运行；两类桌面事实都启用 `cancel_on_user_input`，同一 Personal Runtime 收到真实用户输入时会撤回 Inbox 中及正在评估的旧事实。变化图像不进入事实，Personal 仅在视觉请求中按帧引用读取。真实桌面、Windows 锁屏/休眠、对话优先级和语音/动作仍待配套加载验收，细则见 AG99live 文档中心的两份桌面计划。
 
 以上已通过针对性静态检查和运行时边界验证；重启后的实际策略 Provider、语音及 Live2D 表现仍需现场验收。
 

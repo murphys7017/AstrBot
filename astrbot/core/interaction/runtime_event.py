@@ -76,7 +76,12 @@ class RuntimeObservationEvent(AstrMessageEvent):
         """
         if self.is_stopped():
             raise asyncio.CancelledError
-        self.observation = replace(self.observation, cancel_event=None, expires_at=None)
+        self.observation = replace(
+            self.observation,
+            cancel_event=None,
+            cancel_on_user_input=False,
+            expires_at=None,
+        )
         self.set_extra("_runtime_observation", self.observation)
 
     async def send_message_with_extras(
