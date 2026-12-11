@@ -1,7 +1,18 @@
 <template>
   <div class="w-100">
+    <ObjectEditor
+      v-if="isPlainObjectValue(modelValue)"
+      :model-value="modelValue"
+      :item-meta="objectEditorMeta"
+      :plugin-name="pluginName"
+      :plugin-i18n="pluginI18n"
+      :config-key="configKey"
+      @update:model-value="emitUpdate"
+      class="config-field"
+    />
+
     <!-- Special handling for specific metadata types -->
-    <template v-if="itemMeta?._special === 'select_provider'">
+    <template v-else-if="itemMeta?._special === 'select_provider'">
       <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'chat_completion'" />
     </template>
     <template v-else-if="itemMeta?._special === 'select_provider_stt'">
@@ -232,7 +243,7 @@
     <ObjectEditor
       v-else-if="itemMeta?.type === 'dict'"
       :model-value="modelValue"
-      :item-meta="itemMeta"
+      :item-meta="objectEditorMeta"
       :plugin-name="pluginName"
       :plugin-i18n="pluginI18n"
       :config-key="configKey"
@@ -320,6 +331,15 @@ const listSelectItems = computed(() =>
     ? getSelectItems(props.itemMeta)
     : []
 )
+
+const objectEditorMeta = computed(() => ({
+  ...(props.itemMeta || {}),
+  type: 'dict'
+}))
+
+function isPlainObjectValue(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
 
 function toNumber(val) {
   const n = parseFloat(val)
