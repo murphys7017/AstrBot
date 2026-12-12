@@ -401,6 +401,9 @@ class AstrBotCoreLifecycle:
         )
         self.interaction_middleware.set_plugin_context(self.star_context)
         self.personal_runtime_manager.bind_plugin_context(self.star_context)
+        self.star_context.set_persona_body_reaction_submitter(
+            self.personal_runtime_manager.enqueue_body_reaction
+        )
         self.personal_runtime_manager.bind_personal_expression_handler(
             self.interaction_middleware.handle_runtime_observation
         )

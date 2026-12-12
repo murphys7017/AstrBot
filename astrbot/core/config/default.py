@@ -91,6 +91,7 @@ DEFAULT_CONFIG = {
         "unique_session": False,
         "proactive_message_target": "",
         "personal_runtime_observation_targets": [],
+        "persona_body_reaction_source_sessions": [],
         "personal_runtime_targets_config_version": 1,
         "rate_limit": {
             "time": 60,
@@ -1097,6 +1098,10 @@ CONFIG_METADATA_2 = {
                         "type": "string",
                     },
                     "personal_runtime_observation_targets": {
+                        "type": "list",
+                        "items": {"type": "string"},
+                    },
+                    "persona_body_reaction_source_sessions": {
                         "type": "list",
                         "items": {"type": "string"},
                     },
@@ -4798,6 +4803,13 @@ CONFIG_METADATA_3 = {
                         "items": {"type": "string"},
                         "_special": "select_personal_runtime_sessions",
                         "hint": "选择允许 Personal Runtime 观察并主动表达的具体会话。留空表示不启用 Personal Runtime 会话；不会继承通用主动消息默认目标。群聊和私聊均可分别选择。",
+                    },
+                    "platform_settings.persona_body_reaction_source_sessions": {
+                        "description": "桌面反应来源会话",
+                        "type": "list",
+                        "items": {"type": "string"},
+                        "_special": "select_persona_body_reaction_sessions",
+                        "hint": "选择允许进入桌面 Persona 反应链路的好友私聊或群聊来源。留空时不发布回复快照。此设置独立于 Personal Runtime 主动观察会话；实际反应需等待后续处理链路接入。",
                     },
                     "interaction_middleware.personal_conversation_activity_enabled": {
                         "description": "允许 Personal 观察并参与群聊",

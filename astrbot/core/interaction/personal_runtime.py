@@ -41,6 +41,7 @@ from astrbot.core.platform.platform_metadata import supports_personal_runtime
 from astrbot.core.plugin_admission import resolve_event_plugins_name
 from astrbot.core.provider.entities import ProviderRequest
 
+from .body_reaction_queue import BodyReactionHandler, BodyReactionQueue
 from .config import load_interaction_agent_config
 from .group_reply import is_group_reply_candidate
 from .lifecycle import dispatch_interaction_lifecycle
@@ -80,6 +81,7 @@ from .personal_state import (
 from .personal_state_repository import PersonalStateRepository
 from .plugin_execution_runtime import get_active_plugin_branch_event
 from .proactive_schedule import output_target_busy
+from .reply_ready import BodyReactionRequest
 from .runtime_event import RuntimeObservationEvent
 from .turn_context import (
     PersonalTurnContext,
@@ -1916,6 +1918,7 @@ class PersonalRuntimeManager:
             | None
         ) = None
         self._observation_wake_scheduler: ObservationWakeScheduler | None = None
+        self._body_reaction_queue = BodyReactionQueue()
         self._state_repository = state_repository
         self._configuration_resolver: Callable[[str], ConfigurationSelection] | None = (
             None
@@ -1951,6 +1954,14 @@ class PersonalRuntimeManager:
         self._observation_wake_scheduler = scheduler
         for runtime in self._sessions.values():
             runtime.bind_observation_wake_scheduler(scheduler)
+
+    def bind_body_reaction_handler(self, handler: BodyReactionHandler) -> None:
+        self._body_reaction_queue.bind_handler(handler)
+
+    def enqueue_body_reaction(self, request: BodyReactionRequest) -> bool:
+        if not self._accepting:
+            return False
+        return self._body_reaction_queue.enqueue(request)
 
     @staticmethod
     def _group_conversation_owner_key(
@@ -2952,6 +2963,7 @@ class PersonalRuntimeManager:
         if not self._accepting:
             return
         self._accepting = False
+        await self._body_reaction_queue.shutdown()
         active_count = sum(not runtime.is_idle() for runtime in self._sessions.values())
         if active_count:
             logger.warning(

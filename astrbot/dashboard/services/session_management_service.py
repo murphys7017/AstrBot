@@ -473,6 +473,16 @@ class SessionManagementService(DashboardService):
                         MessageType.GROUP_MESSAGE.value,
                     }
                 ]
+            elif request.args.get("friend_group_only", "").lower() == "true":
+                supported_message_types = {
+                    MessageType.FRIEND_MESSAGE.value,
+                    MessageType.GROUP_MESSAGE.value,
+                }
+                umos = [
+                    umo
+                    for umo in umos
+                    if parse_umo(umo).get("message_type") in supported_message_types
+                ]
             elif request.args.get("proactive_only", "").lower() == "true":
                 proactive_platform_ids = {
                     platform.meta().id

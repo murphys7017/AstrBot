@@ -56,6 +56,10 @@ const props = defineProps({
   personalRuntimeOnly: {
     type: Boolean,
     default: false
+  },
+  friendGroupOnly: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -74,7 +78,7 @@ function emitValue(value) {
 
 const sessionItems = computed(() => {
   const keyword = search.value.trim().toLowerCase()
-  return sessions.value
+  const items = sessions.value
     .map((session) => {
       const displayName = session.display_name || session.auto_name || session.umo
       return {
@@ -83,19 +87,35 @@ const sessionItems = computed(() => {
         value: session.umo
       }
     })
-    .filter((item) => {
-      if (!keyword) return true
-      return `${item.title} ${item.subtitle} ${item.value}`.toLowerCase().includes(keyword)
+  const knownValues = new Set(items.map((item) => item.value))
+  const selectedValues = Array.isArray(props.modelValue)
+    ? props.modelValue
+    : [props.modelValue]
+  for (const value of selectedValues) {
+    if (typeof value !== 'string' || !value || knownValues.has(value)) continue
+    const [platform = '-', messageType = '-', ...sessionParts] = value.split(':')
+    items.push({
+      title: value,
+      subtitle: `${platform} · ${messageType} · ${sessionParts.join(':') || '-'}`,
+      value
     })
+  }
+  return items.filter((item) => {
+    if (!keyword) return true
+    return `${item.title} ${item.subtitle} ${item.value}`.toLowerCase().includes(keyword)
+  })
 })
 
 async function loadSessions() {
   loading.value = true
   try {
-    const response = await axios.get('/api/session/active-umos', {
-      params: props.personalRuntimeOnly
-        ? { personal_runtime_only: true }
+    const params = props.personalRuntimeOnly
+      ? { personal_runtime_only: true }
+      : props.friendGroupOnly
+        ? { friend_group_only: true }
         : { proactive_only: true }
+    const response = await axios.get('/api/session/active-umos', {
+      params
     })
     sessions.value = response.data?.status === 'ok'
       ? response.data.data?.umo_infos || []

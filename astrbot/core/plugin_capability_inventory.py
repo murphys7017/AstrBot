@@ -65,6 +65,7 @@ _DEFAULT_TARGETS: dict[CapabilityKind, str | None] = {
     CapabilityKind.INTERACTION_RESULT: "personal_expression",
     CapabilityKind.STREAM_DECIDER: "personal_expression",
     CapabilityKind.LIFECYCLE_OBSERVER: "observe",
+    CapabilityKind.REPLY_READY_CONSUMER: "personal_runtime",
     CapabilityKind.PERSONA_EFFECT: "personal_expression",
     CapabilityKind.RUNTIME_SENSOR: "observe",
     CapabilityKind.EVENT_INJECTION: "compatibility",
@@ -89,6 +90,7 @@ _FIXED_TARGET_KINDS: frozenset[CapabilityKind] = frozenset(
         CapabilityKind.PERSONA_EFFECT,
         CapabilityKind.RUNTIME_SENSOR,
         CapabilityKind.LIFECYCLE_OBSERVER,
+        CapabilityKind.REPLY_READY_CONSUMER,
         CapabilityKind.MANAGEMENT_HOOK,
     }
 )

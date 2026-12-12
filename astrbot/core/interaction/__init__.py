@@ -54,6 +54,13 @@ from .personal_runtime import PersonalRuntimeManager
 from .personal_state_repository import PersonalStateRepository
 from .personal_wake_scheduler import PersonalRuntimeWakeScheduler
 from .plugin_execution_runtime import PluginExecutionRuntime
+from .reply_ready import (
+    BodyReactionDeliveryTarget,
+    BodyReactionRequest,
+    InteractionReplyReadyConsumer,
+    ReplyContextMessage,
+    ReplyReadyContext,
+)
 from .turn_coordinator import (
     CoordinatedProviderRequest,
     InteractionControlResolution,
@@ -111,6 +118,8 @@ __all__ = [
     "PersonalRuntimeManager",
     "PersonalStateRepository",
     "PersonalRuntimeWakeScheduler",
+    "BodyReactionDeliveryTarget",
+    "BodyReactionRequest",
     "INTERACTION_TURN_STATE_EXTRA_KEY",
     "InteractionAgentConfig",
     "InteractionContextMaterial",
@@ -122,6 +131,9 @@ __all__ = [
     "InteractionMiddleware",
     "InteractionOutputContribution",
     "InteractionOutputController",
+    "InteractionReplyReadyConsumer",
+    "ReplyContextMessage",
+    "ReplyReadyContext",
     "EffectivePersonaContext",
     "PERSONA_DOMAIN_SCHEMA_VERSION",
     "PersonaDefinition",

@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import aclosing, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from astrbot import logger
@@ -35,6 +35,7 @@ from astrbot.core.persona_stream_policy import (
 )
 from astrbot.core.pipeline.context_utils import call_event_hook
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import supports_personal_runtime
 from astrbot.core.plugin_runtime import PLUGIN_RUNTIME_TARGET_PERSONAL_EXPRESSION
 from astrbot.core.star.session_llm_manager import SessionServiceManager
@@ -87,6 +88,10 @@ from .output_modes import (
 from .personal_expression_guard import fingerprint_personal_expression
 from .plugin_execution_types import (
     PLUGIN_OUTPUT_DELIVERY_IDENTITY_EXTRA_KEY,
+)
+from .reply_ready import (
+    build_reply_ready_context,
+    publish_reply_ready_context,
 )
 from .runtime_config import merge_runtime_config
 from .turn_state import (
@@ -2537,6 +2542,16 @@ class InteractionOutputController:
         deferred_by_transaction = finalize and self._begin_plugin_output_transaction(
             event
         )
+        if (
+            finalize
+            and not deferred_by_transaction
+            and resolved_kind == "plugin_persona"
+        ):
+            self._maybe_publish_reply_ready_context(
+                event,
+                semantic_text,
+                source_kind="plugin_persona",
+            )
         if finalize and resolved_kind == "plugin_direct":
             self._record_plugin_assistant_artifacts(
                 event,
@@ -4146,6 +4161,11 @@ class InteractionOutputController:
             if persona_expression is not None
             else None
         )
+        self._maybe_publish_reply_ready_context(
+            event,
+            semantic_text,
+            source_kind="core_reply",
+        )
         incremental = await self._deliver_ready_persona_segments(
             event, final_message, contribution=merged, phase="final",
             message_kind="core_reply", parent_message_id=message_id,
@@ -4233,6 +4253,92 @@ class InteractionOutputController:
         if prepared.stop_requested:
             event.stop_event()
         return None
+
+    def _maybe_publish_reply_ready_context(
+        self,
+        event: AstrMessageEvent,
+        assistant_text: str,
+        *,
+        source_kind: Literal["core_reply", "plugin_persona"],
+    ) -> None:
+        try:
+            self._publish_reply_ready_context_for_event(
+                event,
+                assistant_text,
+                source_kind=source_kind,
+            )
+        except Exception:
+            logger.exception(
+                "Reply-ready publication failed without affecting source reply: "
+                "turn_id=%s source=%s",
+                event.get_extra("_turn_id"),
+                source_kind,
+            )
+
+    def _publish_reply_ready_context_for_event(
+        self,
+        event: AstrMessageEvent,
+        assistant_text: str,
+        *,
+        source_kind: Literal["core_reply", "plugin_persona"],
+    ) -> None:
+        if self.plugin_context is None or not assistant_text.strip():
+            return
+        try:
+            if event.get_message_type() not in {
+                MessageType.FRIEND_MESSAGE,
+                MessageType.GROUP_MESSAGE,
+            }:
+                return
+        except Exception:
+            return
+        if event.get_extra("_personal_runtime_submission_kind"):
+            return
+
+        runtime_config = self._get_runtime_config(event)
+        platform_settings = (
+            runtime_config.get("platform_settings")
+            if isinstance(runtime_config, Mapping)
+            else None
+        )
+        configured_sessions = (
+            platform_settings.get("persona_body_reaction_source_sessions")
+            if isinstance(platform_settings, Mapping)
+            else None
+        )
+        if not isinstance(configured_sessions, (list, tuple, set, frozenset)):
+            return
+        source_umo = str(getattr(event, "unified_msg_origin", "") or "").strip()
+        if not source_umo or source_umo not in {
+            str(target).strip()
+            for target in configured_sessions
+            if str(target).strip()
+        }:
+            return
+
+        turn_state = get_interaction_turn_state(event)
+        if turn_state is None or turn_state.reply_ready_published:
+            return
+        reply_context = build_reply_ready_context(
+            event,
+            assistant_text,
+            source_kind=source_kind,
+        )
+        if reply_context is None:
+            return
+
+        turn_state.reply_ready_published = True
+        accepted_count = publish_reply_ready_context(
+            plugin_context=self.plugin_context,
+            event=event,
+            context=reply_context,
+        )
+        logger.debug(
+            "Reply-ready context published: turn_id=%s source=%s consumers=%s",
+            reply_context.source_turn_id,
+            source_kind,
+            accepted_count,
+        )
 
     @staticmethod
     def _persona_tool_attachment_components(

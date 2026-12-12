@@ -377,6 +377,7 @@ class InteractionTurnState:
     plugin_output_transaction_artifacts: list[dict[str, Any]] = field(
         default_factory=list
     )
+    reply_ready_published: bool = False
     plugin_output_last_mode: str | None = None
     plugin_output_last_kind: str | None = None
     plugin_output_effect_calls: list[Any] = field(default_factory=list)

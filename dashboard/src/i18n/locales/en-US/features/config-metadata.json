@@ -1270,6 +1270,10 @@
         "personal_runtime_observation_targets": {
           "description": "Personal Engagement Sessions",
           "hint": "Select the exact sessions Personal Runtime may observe and proactively address. Empty disables Personal Runtime sessions and does not inherit the default proactive message target. The selector lists known private and group sessions on enabled adapters that support Personal Runtime."
+        },
+        "persona_body_reaction_source_sessions": {
+          "description": "Desktop Reaction Source Sessions",
+          "hint": "Select private or group sessions allowed to enter the desktop Persona reaction path. An empty list disables reply-ready publication. This is independent from Personal Runtime observation sessions. Actual reactions require the downstream processing path."
         }
       },
       "interaction_middleware": {

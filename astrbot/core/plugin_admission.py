@@ -44,6 +44,7 @@ class CapabilityKind(str, Enum):
     INTERACTION_RESULT = "interaction_result"
     STREAM_DECIDER = "stream_decider"
     LIFECYCLE_OBSERVER = "lifecycle_observer"
+    REPLY_READY_CONSUMER = "reply_ready_consumer"
     PERSONA_EFFECT = "persona_effect"
     RUNTIME_SENSOR = "runtime_sensor"
     # Process-level kinds. They are listed for inventory/diagnostics only and
@@ -72,6 +73,7 @@ INTERACTION_CAPABILITY_KINDS: frozenset[CapabilityKind] = frozenset(
         CapabilityKind.INTERACTION_RESULT,
         CapabilityKind.STREAM_DECIDER,
         CapabilityKind.LIFECYCLE_OBSERVER,
+        CapabilityKind.REPLY_READY_CONSUMER,
         CapabilityKind.PERSONA_EFFECT,
         CapabilityKind.RUNTIME_SENSOR,
     }

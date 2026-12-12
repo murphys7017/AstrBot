@@ -1681,6 +1681,10 @@
         "personal_runtime_observation_targets": {
           "description": "Personal 互动会话",
           "hint": "选择允许 Personal Runtime 观察并主动表达的具体会话。留空表示不启用 Personal Runtime 会话，不会继承通用主动消息默认目标。选择器只列出当前启用且支持 Personal Runtime 的适配器中的已知私聊和群聊会话。"
+        },
+        "persona_body_reaction_source_sessions": {
+          "description": "桌面反应来源会话",
+          "hint": "选择允许进入桌面 Persona 反应链路的好友私聊或群聊来源。留空时不发布回复快照。此设置独立于 Personal Runtime 主动观察会话；实际反应需等待后续处理链路接入。"
         }
       },
       "interaction_middleware": {

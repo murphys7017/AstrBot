@@ -73,6 +73,14 @@
         personal-runtime-only
       />
     </template>
+    <template v-else-if="itemMeta?._special === 'select_persona_body_reaction_sessions'">
+      <SessionSelector
+        :model-value="modelValue"
+        @update:model-value="emitUpdate"
+        multiple
+        friend-group-only
+      />
+    </template>
     <template v-else-if="itemMeta?._special === 't2i_template'">
       <T2ITemplateEditor />
     </template>

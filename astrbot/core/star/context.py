@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from asyncio import Event, Queue
@@ -83,6 +84,7 @@ ProactiveMessageDispatcher = Callable[
     Awaitable[bool],
 ]
 RuntimeObservationDispatcher = Callable[[Any], Awaitable[Any]]
+PersonaBodyReactionSubmitter = Callable[[Any], bool]
 _PLUGIN_MODULE_FLAGS = {"builtin_stars", "plugins"}
 
 
@@ -334,6 +336,9 @@ class Context:
         self.core_execution_ledger = core_execution_ledger
         self._proactive_message_dispatcher: ProactiveMessageDispatcher | None = None
         self._runtime_observation_dispatcher: RuntimeObservationDispatcher | None = None
+        self._persona_body_reaction_submitter: (
+            PersonaBodyReactionSubmitter | None
+        ) = None
         self._prompt_extension_collectors: list[
             _PromptExtensionCollectorRegistration
         ] = []
@@ -350,6 +355,10 @@ class Context:
             _InteractionContributorRegistration
         ] = []
         self._interaction_lifecycle_observer_seq = 0
+        self._interaction_reply_ready_consumers: list[
+            _InteractionContributorRegistration
+        ] = []
+        self._interaction_reply_ready_consumer_seq = 0
         self._persona_effects: list[_PersonaEffectRegistration] = []
         self._persona_effect_seq = 0
         self._runtime_observation_sensors: list[
@@ -1006,6 +1015,36 @@ class Context:
         """Bind the lifecycle-owned Observation Inbox dispatcher."""
         self._runtime_observation_dispatcher = dispatcher
 
+    def set_persona_body_reaction_submitter(
+        self,
+        submitter: PersonaBodyReactionSubmitter | None,
+    ) -> None:
+        """Bind the lifecycle-owned Personal Runtime reaction queue."""
+        self._persona_body_reaction_submitter = submitter
+
+    def enqueue_persona_body_reaction(self, request: Any) -> bool:
+        """Submit a bounded desktop reaction request without waiting for work."""
+        submitter = self._persona_body_reaction_submitter
+        if submitter is None:
+            return False
+        try:
+            result = submitter(request)
+        except Exception:
+            logger.exception("Failed to enqueue Persona body reaction")
+            return False
+        if inspect.isawaitable(result):
+            close = getattr(result, "close", None)
+            if callable(close):
+                close()
+            cancel = getattr(result, "cancel", None)
+            if callable(cancel):
+                cancel()
+            logger.error(
+                "Persona body reaction submitter must enqueue synchronously"
+            )
+            return False
+        return result is not False
+
     def register_runtime_observation_sensor(
         self,
         sensor: RuntimeObservationSensor,
@@ -1553,6 +1592,50 @@ class Context:
             registry_attr="_interaction_lifecycle_observers",
             module_prefix=module_prefix,
             contributor_type="lifecycle observer",
+        )
+
+    def register_interaction_reply_ready_consumer(
+        self,
+        consumer: Any,
+        *,
+        event_filter: Callable[[AstrMessageEvent], bool] | None = None,
+    ) -> None:
+        """Register a fast, synchronous consumer for finalized Persona replies.
+
+        Consumers should only attempt a bounded enqueue here. Model calls,
+        platform delivery, and other slow work belong to their own runtime.
+        """
+        if not callable(getattr(consumer, "enqueue_reply_ready", None)):
+            raise TypeError(
+                "Interaction reply-ready consumer must define "
+                "enqueue_reply_ready(context)"
+            )
+        self._register_interaction_contributor(
+            consumer,
+            registry_attr="_interaction_reply_ready_consumers",
+            seq_attr="_interaction_reply_ready_consumer_seq",
+            contributor_type="reply-ready consumer",
+            event_filter=event_filter,
+        )
+
+    def list_interaction_reply_ready_consumers(
+        self,
+        event: Any = None,
+    ) -> list[Any]:
+        return self._list_interaction_contributors(
+            self._interaction_reply_ready_consumers,
+            event=event,
+            kind=CapabilityKind.REPLY_READY_CONSUMER,
+        )
+
+    def remove_interaction_reply_ready_consumers_by_module_prefix(
+        self,
+        module_prefix: str,
+    ) -> int:
+        return self._remove_interaction_contributors_by_module_prefix(
+            registry_attr="_interaction_reply_ready_consumers",
+            module_prefix=module_prefix,
+            contributor_type="reply-ready consumer",
         )
 
     def register_persona_effect(
@@ -2197,6 +2280,10 @@ class Context:
         _sweep("_interaction_result_contributors", "interaction_result_contributors")
         _sweep("_interaction_stream_deciders", "interaction_stream_deciders")
         _sweep("_interaction_lifecycle_observers", "interaction_lifecycle_observers")
+        _sweep(
+            "_interaction_reply_ready_consumers",
+            "interaction_reply_ready_consumers",
+        )
         _sweep("_persona_effects", "persona_effects")
         _sweep("_runtime_observation_sensors", "runtime_observation_sensors")
 
@@ -2325,6 +2412,11 @@ class Context:
         _collect(
             self._interaction_lifecycle_observers,
             "lifecycle_observer",
+            lambda r: r.plugin_id,
+        )
+        _collect(
+            self._interaction_reply_ready_consumers,
+            "reply_ready_consumer",
             lambda r: r.plugin_id,
         )
         _collect(
