@@ -5,6 +5,7 @@ archive=${1:?archive path is required}
 manifest=${2:?current manifest path is required}
 previous_manifest=${3:?previous manifest path is required}
 commit=${4:?commit is required}
+dashboard_archive=${5:-}
 target=/home/aki/apps/astrbot
 apps=/home/aki/apps
 lock_file=$apps/.astrbot-deploy.lock
@@ -21,6 +22,12 @@ case "$previous_manifest" in
     "$apps"/.astrbot-deploy-*.previous.manifest) ;;
     *) echo "Unexpected previous manifest path." >&2; exit 2 ;;
 esac
+if [[ -n "$dashboard_archive" ]]; then
+    case "$dashboard_archive" in
+        "$apps"/.astrbot-dashboard-deploy-*.tar) ;;
+        *) echo "Unexpected dashboard archive path." >&2; exit 2 ;;
+    esac
+fi
 case "$0" in
     "$apps"/.astrbot-deploy-*.sh) ;;
     *) echo "Unexpected deployment script path." >&2; exit 2 ;;
@@ -33,6 +40,10 @@ if [[ ! -d "$target" || ! -f "$target/main.py" ]]; then
     echo "AstrBot target directory is missing or invalid." >&2
     exit 2
 fi
+if [[ -n "$dashboard_archive" && -L "$target/data/dist" ]]; then
+    echo "Refusing to replace a symlink at the dashboard asset path." >&2
+    exit 2
+fi
 
 exec 9>"$lock_file"
 flock 9
@@ -41,6 +52,9 @@ stage=$(mktemp -d "$apps/.astrbot-stage.XXXXXX")
 cleanup() {
     rm -rf -- "$stage"
     rm -f -- "$archive" "$manifest" "$previous_manifest" "$0"
+    if [[ -n "$dashboard_archive" ]]; then
+        rm -f -- "$dashboard_archive"
+    fi
 }
 trap cleanup EXIT
 
@@ -64,6 +78,26 @@ while IFS= read -r relative || [[ -n "$relative" ]]; do
     esac
 done < "$previous_manifest"
 
+if [[ -n "$dashboard_archive" ]]; then
+    while IFS= read -r path; do
+        case "$path" in
+            /*|*\\*|../*|*/../*|*/..)
+                echo "Unsafe path in dashboard archive." >&2
+                exit 2
+                ;;
+            dist|dist/*) ;;
+            *) echo "Unexpected path in dashboard archive." >&2; exit 2 ;;
+        esac
+    done < <(tar -tf "$dashboard_archive")
+
+    mkdir -p "$stage/dashboard"
+    tar -xf "$dashboard_archive" -C "$stage/dashboard"
+    if [[ ! -f "$stage/dashboard/dist/index.html" ]]; then
+        echo "Dashboard archive does not contain dist/index.html." >&2
+        exit 2
+    fi
+fi
+
 tar -xf "$archive" -C "$stage"
 rsync -a \
     --exclude='/data/' \
@@ -84,6 +118,11 @@ while IFS= read -r relative || [[ -n "$relative" ]]; do
         fi
     fi
 done < "$previous_manifest"
+
+if [[ -n "$dashboard_archive" ]]; then
+    mkdir -p "$target/data/dist"
+    rsync -a --delete "$stage/dashboard/dist/" "$target/data/dist/"
+fi
 
 systemctl --user restart astrbot.service
 ready=false
