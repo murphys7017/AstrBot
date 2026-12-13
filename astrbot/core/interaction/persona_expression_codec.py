@@ -30,13 +30,22 @@ def coerce_tool_call_payload(tool_arg: object) -> dict[str, Any] | None:
 
 def build_persona_expression_result_from_payload(
     payload: dict[str, Any],
+    *,
+    allow_extra_fields: bool = False,
 ) -> PersonaExpressionResult:
     expected_fields = {"turn_action", "segments"}
-    if set(payload) != expected_fields:
+    if not expected_fields.issubset(payload):
         raise InteractionExpressionError("invalid_persona_expression_fields")
-    segments = validated_persona_segments(payload)
-    metadata: dict[str, Any] = {}
-    raw_action = payload.get("turn_action")
+    ignored_fields = set(payload) - expected_fields
+    if ignored_fields and not allow_extra_fields:
+        raise InteractionExpressionError("invalid_persona_expression_fields")
+    normalized_payload = {field: payload[field] for field in expected_fields}
+    segments = validated_persona_segments(normalized_payload)
+    ignored_fields = sorted(str(field) for field in ignored_fields)
+    metadata: dict[str, Any] = (
+        {"ignored_payload_fields": ignored_fields} if ignored_fields else {}
+    )
+    raw_action = normalized_payload.get("turn_action")
     try:
         turn_action = (
             PersonalResponseAction(str(raw_action))
@@ -124,7 +133,10 @@ def extract_persona_expression_result(
     else:
         payload = extract_json_object(text)
     if isinstance(payload, dict):
-        return build_persona_expression_result_from_payload(payload)
+        return build_persona_expression_result_from_payload(
+            payload,
+            allow_extra_fields=output_format == "json",
+        )
     if strict_tool_call or strict_json_object or output_format in {"xml", "markdown"}:
         raise InteractionExpressionError(
             "invalid_persona_expression_json",

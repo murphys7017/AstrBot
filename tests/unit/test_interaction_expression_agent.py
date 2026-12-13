@@ -829,6 +829,24 @@ def test_persona_expression_rejects_invalid_or_legacy_tool_fields(field, value):
         )
 
 
+def test_persona_expression_tool_call_rejects_extra_top_level_fields():
+    response = LLMResponse(
+        role="assistant",
+        completion_text="",
+        tools_call_name=["persona_expression"],
+        tools_call_args=[{**_persona_payload("hello"), "unexpected": True}],
+    )
+
+    with pytest.raises(InteractionExpressionError) as failure:
+        extract_persona_expression_result(
+            "",
+            llm_response=response,
+            output_contract=build_persona_expression_output_contract(),
+        )
+
+    assert failure.value.reason == "invalid_persona_expression_fields"
+
+
 def test_persona_expression_allows_effect_only_reply_when_request_explicitly_allows_empty():
     validate_persona_expression_result(
         PersonaExpressionRequest(allow_empty=True),
@@ -2268,7 +2286,23 @@ async def test_persona_expression_rejects_unsupported_explicit_tool_call_before_
 
 
 @pytest.mark.asyncio
-async def test_prompt_only_persona_corrects_plain_text_without_tools(monkeypatch):
+@pytest.mark.parametrize(
+    ("initial_text", "output_mode", "expected_calls"),
+    [
+        ("这是一条没有 JSON 包装的回复。", "prompt_only", 2),
+        (
+            json.dumps(
+                {**_persona_payload("字段不符合协议。"), "unexpected": True},
+                ensure_ascii=False,
+            ),
+            "provider_native_json",
+            1,
+        ),
+    ],
+)
+async def test_persona_repairs_prompt_only_format_and_ignores_native_json_extra_fields(
+    monkeypatch, initial_text, output_mode, expected_calls
+):
     from astrbot.core.interaction.persona_expression_contract import (
         _build_persona_expression_output_contract,
     )
@@ -2276,15 +2310,23 @@ async def test_prompt_only_persona_corrects_plain_text_without_tools(monkeypatch
     class Provider:
         provider_config = {"id": "persona", "type": "test"}
 
-        def __init__(self):
+        def __init__(self, first_response):
             self.calls = []
+            self.first_response = first_response
+
+        @staticmethod
+        def supports_output_format_test_mode(output_format, mode):
+            return output_format == "json" and mode in {
+                "prompt_only",
+                "provider_native_json",
+            }
 
         async def text_chat(self, **kwargs):
             self.calls.append(kwargs)
             return LLMResponse(
                 role="assistant",
                 completion_text=(
-                    "这是一条没有 JSON 包装的回复。"
+                    self.first_response
                     if len(self.calls) == 1
                     else json.dumps(_persona_payload("格式已纠正。"), ensure_ascii=False)
                 ),
@@ -2300,7 +2342,7 @@ async def test_prompt_only_persona_corrects_plain_text_without_tools(monkeypatch
         get_platform_id=lambda: "webchat",
         is_stopped=lambda: False,
     )
-    provider = Provider()
+    provider = Provider(initial_text)
     plugin_context = SimpleNamespace(
         get_provider_by_id=lambda _provider_id: provider,
         get_config=lambda **_kwargs: {},
@@ -2316,12 +2358,12 @@ async def test_prompt_only_persona_corrects_plain_text_without_tools(monkeypatch
             messages=[{"role": "user", "content": "hello"}],
             output_contract=contract,
             compiled_output_contract=CompiledOutputContract(
-                contract=contract, strategy="prompt_only"
+                contract=contract, strategy=output_mode
             ),
             metadata={
                 "persona_effect_specs": [],
                 "expression_output_format": "json",
-                "expression_output_mode": "prompt_only",
+                "expression_output_mode": output_mode,
             },
         )
     )
@@ -2332,19 +2374,43 @@ async def test_prompt_only_persona_corrects_plain_text_without_tools(monkeypatch
         InteractionAgentConfig(
             expression_provider_id="persona",
             expression_output_format="json",
-            expression_output_mode="prompt_only",
+            expression_output_mode=output_mode,
         ),
         PersonaExpressionRequest(),
     )
 
-    assert result.speech == "格式已纠正。"
-    assert result.metadata["expression_correction_used"] is True
-    assert len(provider.calls) == 2
-    correction = provider.calls[1]
-    assert not correction["func_tool"] or not correction["func_tool"].names()
-    assert "上一次回答未遵循 Persona JSON 输出协议" in (
-        _provider_context_text(correction) + str(correction.get("prompt", ""))
+    assert len(provider.calls) == expected_calls
+    if expected_calls == 2:
+        assert result.speech == "格式已纠正。"
+        assert result.metadata["expression_correction_used"] is True
+        correction = provider.calls[1]
+        assert not correction["func_tool"] or not correction["func_tool"].names()
+        assert "上一次回答未遵循 Persona JSON 输出协议" in (
+            _provider_context_text(correction) + str(correction.get("prompt", ""))
+        )
+    else:
+        assert result.speech == "字段不符合协议。"
+        assert result.metadata["ignored_payload_fields"] == ["unexpected"]
+
+
+def test_persona_json_ignores_extra_fields_but_requires_contract_fields():
+    result = extract_persona_expression_result(
+        json.dumps(
+            {**_persona_payload("正常回复。"), "version": 1},
+            ensure_ascii=False,
+        ),
+        output_format="json",
     )
+
+    assert result.speech == "正常回复。"
+    assert result.metadata["ignored_payload_fields"] == ["version"]
+
+    with pytest.raises(InteractionExpressionError) as failure:
+        extract_persona_expression_result(
+            json.dumps({"turn_action": "reply"}, ensure_ascii=False),
+            output_format="json",
+        )
+    assert failure.value.reason == "invalid_persona_expression_fields"
 
 
 def test_minimax_token_plan_excludes_m3_family_from_persona_strict_contract():
