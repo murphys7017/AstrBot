@@ -104,6 +104,10 @@ Collector 负责收集事实，Projection 决定 Personal Response Plan、Planne
 - `modules/interaction.md`
 - `modules/prompt.md`
 
+未排期方案
+
+- `dev/sub-astrbot-distributed-node-plan.md` 记录 SubAstrBot 主从节点与官方插件分发计划，尚未排期或实施。
+
 Memory 子系统：
 
 - `dev/memory/index.md`

@@ -119,6 +119,14 @@ class PlatformTurnContextFactory:
         from .conversation_context import conversation_session, public_context
 
         context_session = MessageSession.from_str(conversation_session(event))
+        separate_runtime_target = bool(
+            event.get_extra("_personal_runtime_source_context", False)
+        )
+        runtime_session = (
+            MessageSession.from_str(event.unified_msg_origin)
+            if separate_runtime_target
+            else context_session
+        )
         if str(context_session) != event.unified_msg_origin:
             selection = (
                 plugin_context.astrbot_config_mgr.resolve_configuration_selection(
@@ -164,16 +172,24 @@ class PlatformTurnContextFactory:
             else event.platform_meta
         )
         event.set_extra("interaction.context_platform_name", context_meta.name)
+        runtime_platform = plugin_context.get_platform_inst(runtime_session.platform_id)
+        runtime_meta = (
+            runtime_platform.meta()
+            if runtime_platform is not None
+            else event.platform_meta
+        )
         session_data = TurnSession(
-            platform_id=context_session.platform_id,
-            platform_name=context_meta.name,
-            message_type=context_session.message_type,
-            session_id=context_session.session_id,
-            unified_msg_origin=str(context_session),
+            platform_id=runtime_session.platform_id,
+            platform_name=runtime_meta.name,
+            message_type=runtime_session.message_type,
+            session_id=runtime_session.session_id,
+            unified_msg_origin=str(runtime_session),
             config_id=config_id or "default",
-            privacy_scope=resolve_privacy_scope(context_session.message_type),
+            privacy_scope=resolve_privacy_scope(runtime_session.message_type),
             group_id=(str(event.get_group_id()).strip() or None)
-            if getattr(event, "get_group_id", None) and event.get_group_id()
+            if runtime_session.message_type is MessageType.GROUP_MESSAGE
+            and getattr(event, "get_group_id", None)
+            and event.get_group_id()
             else None,
             group_name=(
                 str(
@@ -182,7 +198,7 @@ class PlatformTurnContextFactory:
                 or None
             ),
             support_proactive_message=bool(
-                getattr(context_meta, "support_proactive_message", False)
+                getattr(runtime_meta, "support_proactive_message", False)
             ),
         )
         actor = (

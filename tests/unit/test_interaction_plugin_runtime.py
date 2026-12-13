@@ -1563,7 +1563,14 @@ async def test_persona_route_allows_explicitly_targeted_function_tools():
     middleware.plugin_context = object()
     requests = []
 
-    async def generate_expression(_event, _config, *, request):
+    async def generate_expression(
+        _event,
+        _config,
+        *,
+        request,
+        fallback_on_error=False,
+    ):
+        del fallback_on_error
         requests.append(request)
         return PersonaExpressionResult(
             speech="ok",
@@ -1615,6 +1622,8 @@ async def test_olv_persona_segment_stream_request_selects_core_stream_path():
     middleware._generate_and_stream_persona.assert_awaited_once_with(
         event,
         interaction_config,
+        request=None,
+        before_reply=None,
     )
     # Active is invocation-local; the requested OLV scope remains on the turn
     # for delegated Core-final and interjection hook isolation.
@@ -1888,6 +1897,7 @@ async def test_suppressed_persona_reply_does_not_materialize_raw_expression():
         InteractionSpeculativePersonaStatus.SUPPRESSED
     )
     middleware = object.__new__(InteractionMiddleware)
+    middleware.interaction_config = SimpleNamespace()
     middleware._complete_silent_or_committed_persona_turn = AsyncMock()
     middleware._complete_persona_only_turn = AsyncMock()
 
@@ -1923,6 +1933,7 @@ async def test_failed_empty_persona_stream_is_not_completed_as_silent():
         InteractionSpeculativePersonaStatus.SUPPRESSED
     )
     middleware = object.__new__(InteractionMiddleware)
+    middleware.interaction_config = SimpleNamespace()
     middleware._complete_incomplete_persona_stream_turn = AsyncMock()
     middleware._materialize_silent_turn = Mock()
     middleware._finalize_turn = AsyncMock()
@@ -2221,7 +2232,11 @@ async def test_stream_receipt_requires_complete_adapter_consumption(
 
     async def capture_stream():
         if entry_point == "plugin":
-            return await controller.capture_plugin_streaming(stream, event)
+            return await controller.capture_plugin_streaming(
+                stream,
+                event,
+                mode="direct",
+            )
         return await controller.capture_streaming(stream, event)
 
     if expected_exception is None:
@@ -2516,6 +2531,100 @@ async def test_plugin_persona_output_forwards_structured_result_and_components()
     assert delivery_extras[0]["client_objects"] == [
         {"type": "persona-state", "value": "kept"}
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("delegated_to_core", "expected_publications"),
+    [(False, 1), (True, 0)],
+)
+async def test_plugin_output_transaction_publishes_only_final_persona_reply(
+    delegated_to_core,
+    expected_publications,
+):
+    class Event:
+        unified_msg_origin = "qq:FriendMessage:user-1"
+        message_str = "source question"
+
+        def __init__(self):
+            self._extras = {"_turn_id": "turn-plugin-transaction"}
+
+        def get_extra(self, key, default=None):
+            return self._extras.get(key, default)
+
+        def set_extra(self, key, value):
+            self._extras[key] = value
+
+        def get_message_type(self):
+            return MessageType.FRIEND_MESSAGE
+
+        def get_sender_id(self):
+            return "user-1"
+
+        def get_sender_name(self):
+            return "User"
+
+    class Consumer:
+        plugin_id = "body-reaction-test"
+
+        def __init__(self):
+            self.contexts = []
+
+        def enqueue_reply_ready(self, context):
+            self.contexts.append(context)
+            return True
+
+    event = Event()
+    turn_state = ensure_interaction_turn_state(event)
+    turn_state.persona_id = "persona-1"
+    turn_state.plugin_output_transaction_active = True
+    turn_state.plugin_output_transaction_start = 0
+    turn_state.visible_outputs.extend(
+        [
+            {
+                "kind": "plugin_persona",
+                "text": "intermediate output",
+                "_plugin_output_final_candidate": True,
+            },
+            {
+                "kind": "plugin_direct",
+                "text": "attachment notice",
+            },
+            {
+                "kind": "plugin_persona",
+                "text": "final output",
+                "_plugin_output_final_candidate": True,
+            },
+        ]
+    )
+    consumer = Consumer()
+    controller = object.__new__(InteractionOutputController)
+    controller.plugin_context = SimpleNamespace(
+        list_interaction_reply_ready_consumers=lambda *, event: [consumer]
+    )
+    controller._get_runtime_config = lambda _event: {
+        "platform_settings": {
+            "persona_body_reaction_source_sessions": [
+                "qq:FriendMessage:user-1"
+            ]
+        }
+    }
+    controller._materialize_finalized_turn = Mock()
+    controller._persist_interaction_turn = AsyncMock()
+
+    await controller.finalize_plugin_output_transaction(
+        event,
+        delegated_to_core=delegated_to_core,
+    )
+
+    assert len(consumer.contexts) == expected_publications
+    if expected_publications:
+        assert consumer.contexts[0].assistant_text == "final output"
+        assert consumer.contexts[0].source_kind == "plugin_persona"
+    assert all(
+        "_plugin_output_final_candidate" not in output
+        for output in turn_state.visible_outputs
+    )
 
 
 @pytest.mark.asyncio

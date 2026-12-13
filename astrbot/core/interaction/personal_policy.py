@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
 from astrbot.core.persona_context import PersonaContextSeed
 from astrbot.core.persona_resolution import PersonaResolution
+from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.prompt.builder import PromptContextBuilder
 from astrbot.core.prompt.collectors import (
@@ -42,6 +44,7 @@ from .prompt_support import (
     build_interaction_prompt_build_config,
     build_model_context_messages,
 )
+from .reply_ready import ReplyReadyContext
 from .runtime_context_projection import project_observation_batch
 from .types import InteractionAgentConfig
 
@@ -194,6 +197,41 @@ class PersonalPolicyEvaluation:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class BodyReactionPolicyInput:
+    source_context: ReplyReadyContext
+
+
+@dataclass(frozen=True, slots=True)
+class BodyReactionPolicyEvaluation:
+    source_turn_id: str
+    status: PersonalPolicyEvaluationStatus
+    decision: PersonalPolicyDecision
+    evaluated_at: float
+    provider_id: str
+    provider_call_started: bool
+    failure_code: str | None = None
+    selected_slot_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _PolicyDecisionResult:
+    decision: PersonalPolicyDecision
+    evaluated_at: float
+    provider_id: str
+    provider_call_started: bool
+    failure_code: str | None
+    selected_slot_names: tuple[str, ...]
+
+    @property
+    def status(self) -> PersonalPolicyEvaluationStatus:
+        return (
+            PersonalPolicyEvaluationStatus.FAIL_CLOSED
+            if self.failure_code
+            else PersonalPolicyEvaluationStatus.EVALUATED
+        )
+
+
 class PersonalPolicyError(RuntimeError):
     def __init__(self, reason: str, message: str | None = None) -> None:
         self.reason = reason
@@ -246,6 +284,24 @@ def build_personal_policy_system_prompt() -> str:
 
 def build_personal_policy_prompt() -> str:
     return "评估当前运行时事实，仅输出符合决策结构的 JSON 对象。"
+
+
+def build_body_reaction_policy_system_prompt() -> str:
+    return (
+        "你判断刚刚完成的跨平台对话是否值得让桌面 Persona 做出独立反应。"
+        "输入包含用户本轮消息、Persona 已发送的普通回复和有限的近期对话。\n"
+        "只判断是否表达以及表达意图，不写最终台词，不调用工具。"
+        "桌面反应可以是一个动作、表情或一句简短的补充回应。"
+        "它应当承接刚才的对话，不重复普通回复，也不改变已经发出的普通回复。\n"
+        "没有自然反应时选择 ignore 或 observe。不要为了触发桌面表现而强行表达，"
+        "不要虚构事实，也不要把 reply_intent 写成完整台词。\n"
+        "action、reason_code、reply_intent、importance、defer_seconds 的格式"
+        "遵循决策结构契约。"
+    )
+
+
+def build_body_reaction_policy_prompt() -> str:
+    return "判断当前桌面 Persona 是否需要对刚完成的对话做出补充表现，仅输出决策 JSON。"
 
 
 def build_personal_policy_output_contract() -> OutputContract:
@@ -364,59 +420,165 @@ class PersonalPolicyAgent:
                 failure_code="prompt_build_failed",
             )
 
+        result = await self._evaluate_rendered_policy(
+            render_result=render_result,
+            image_urls=image_urls,
+            provider=provider,
+            provider_id=provider_id,
+            evaluated_at=gate_result.evaluated_at,
+            interaction_config=interaction_config,
+            on_provider_call_started=on_provider_call_started,
+        )
+        return PersonalPolicyEvaluation(
+            batch_id=batch.batch_id,
+            status=result.status,
+            decision=result.decision,
+            evaluated_at=result.evaluated_at,
+            provider_id=result.provider_id,
+            provider_call_started=result.provider_call_started,
+            failure_code=result.failure_code,
+            selected_slot_names=result.selected_slot_names,
+        )
+
+    async def evaluate_body_reaction(
+        self,
+        *,
+        runtime_key: PersonalRuntimeKey,
+        policy_input: BodyReactionPolicyInput,
+        state: PersonalStateSnapshot,
+        gate_settings: ObservationGateSettings,
+        plugin_context: Context,
+        runtime_config: Mapping[str, Any],
+        interaction_config: InteractionAgentConfig,
+        on_provider_call_started: Callable[[], Awaitable[None]],
+        persona_resolution: PersonaResolution | None = None,
+        persona_context_seed: PersonaContextSeed | None = None,
+        persona_definition: PersonaDefinition | None = None,
+    ) -> BodyReactionPolicyEvaluation | None:
+        if not interaction_config.personal_policy_enabled:
+            return None
+        source_context = policy_input.source_context
+        source_turn_id = source_context.source_turn_id
+        evaluated_at = time.time()
+        provider_id = interaction_config.personal_policy_provider_id.strip()
+        if not provider_id:
+            return BodyReactionPolicyEvaluation(
+                source_turn_id=source_turn_id,
+                status=PersonalPolicyEvaluationStatus.FAIL_CLOSED,
+                decision=PersonalPolicyDecision.fail_closed(),
+                evaluated_at=evaluated_at,
+                provider_id="",
+                provider_call_started=False,
+                failure_code="provider_not_configured",
+            )
+        try:
+            provider = plugin_context.get_provider_by_id(provider_id)
+        except Exception:
+            provider = None
+        if not isinstance(provider, Provider):
+            return BodyReactionPolicyEvaluation(
+                source_turn_id=source_turn_id,
+                status=PersonalPolicyEvaluationStatus.FAIL_CLOSED,
+                decision=PersonalPolicyDecision.fail_closed(),
+                evaluated_at=evaluated_at,
+                provider_id=provider_id,
+                provider_call_started=False,
+                failure_code="provider_unavailable",
+            )
+
+        try:
+            render_result = await self._prepare_body_reaction_render_result(
+                runtime_key=runtime_key,
+                policy_input=policy_input,
+                state=state,
+                gate_settings=gate_settings,
+                persona_resolution=persona_resolution,
+                persona_context_seed=persona_context_seed,
+                persona_definition=persona_definition,
+                plugin_context=plugin_context,
+                runtime_config=runtime_config,
+                provider=provider,
+            )
+        except Exception:
+            return BodyReactionPolicyEvaluation(
+                source_turn_id=source_turn_id,
+                status=PersonalPolicyEvaluationStatus.FAIL_CLOSED,
+                decision=PersonalPolicyDecision.fail_closed(),
+                evaluated_at=evaluated_at,
+                provider_id=provider_id,
+                provider_call_started=False,
+                failure_code="prompt_build_failed",
+            )
+
+        result = await self._evaluate_rendered_policy(
+            render_result=render_result,
+            image_urls=[],
+            provider=provider,
+            provider_id=provider_id,
+            evaluated_at=evaluated_at,
+            interaction_config=interaction_config,
+            on_provider_call_started=on_provider_call_started,
+        )
+        return BodyReactionPolicyEvaluation(
+            source_turn_id=source_turn_id,
+            status=result.status,
+            decision=result.decision,
+            evaluated_at=result.evaluated_at,
+            provider_id=result.provider_id,
+            provider_call_started=result.provider_call_started,
+            failure_code=result.failure_code,
+            selected_slot_names=result.selected_slot_names,
+        )
+
+    async def _evaluate_rendered_policy(
+        self,
+        *,
+        render_result: Any,
+        image_urls: list[str],
+        provider: Provider,
+        provider_id: str,
+        evaluated_at: float,
+        interaction_config: InteractionAgentConfig,
+        on_provider_call_started: Callable[[], Awaitable[None]],
+    ) -> _PolicyDecisionResult:
+        slot_names = _selected_slot_names(render_result.metadata)
+
+        def fail(failure_code: str, *, provider_call_started: bool = False):
+            return _PolicyDecisionResult(
+                decision=PersonalPolicyDecision.fail_closed(),
+                evaluated_at=evaluated_at,
+                provider_id=provider_id,
+                provider_call_started=provider_call_started,
+                failure_code=failure_code,
+                selected_slot_names=slot_names,
+            )
+
         contract = render_result.output_contract
         compiled = render_result.compiled_output_contract
-        slot_names = _selected_slot_names(render_result.metadata)
         if not isinstance(contract, OutputContract) or not isinstance(
             compiled, CompiledOutputContract
         ):
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="unsupported_output_contract",
-                selected_slot_names=slot_names,
-            )
+            return fail("unsupported_output_contract")
         try:
             validated_contract = provider.ensure_output_contract_supported(
                 output_contract=contract,
                 compiled_output_contract=compiled,
             )
         except Exception:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="unsupported_output_contract",
-                selected_slot_names=slot_names,
-            )
+            return fail("unsupported_output_contract")
         if (
             not isinstance(validated_contract, CompiledOutputContract)
             or contract.mode != "json_object"
             or validated_contract.strategy != "prompt_only"
         ):
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="unsupported_output_contract",
-                selected_slot_names=slot_names,
-            )
-        compiled = validated_contract
+            return fail("unsupported_output_contract")
 
-        provider_call_started = False
         try:
             await on_provider_call_started()
         except Exception:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="policy_usage_persistence_error",
-                selected_slot_names=slot_names,
-            )
+            return fail("policy_usage_persistence_error")
+        provider_call_started = True
         try:
-            provider_call_started = True
             response = await asyncio.wait_for(
                 provider.text_chat(
                     prompt=render_result.request_prompt or "",
@@ -428,58 +590,27 @@ class PersonalPolicyAgent:
                     system_prompt=render_result.system_prompt or "",
                     temperature=interaction_config.personal_policy_temperature,
                     output_contract=contract,
-                    compiled_output_contract=compiled,
+                    compiled_output_contract=validated_contract,
                 ),
                 timeout=interaction_config.personal_policy_timeout,
             )
         except asyncio.TimeoutError:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="timeout",
-                provider_call_started=provider_call_started,
-                selected_slot_names=slot_names,
-            )
+            return fail("timeout", provider_call_started=provider_call_started)
         except Exception:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="model_error",
-                provider_call_started=provider_call_started,
-                selected_slot_names=slot_names,
-            )
+            return fail("model_error", provider_call_started=provider_call_started)
 
         try:
-            decision = extract_personal_policy_decision(
-                llm_response=response,
-            )
+            decision = extract_personal_policy_decision(response)
         except PersonalPolicyError as exc:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code=exc.reason,
-                provider_call_started=True,
-                selected_slot_names=slot_names,
-            )
+            return fail(exc.reason, provider_call_started=True)
         except Exception:
-            return PersonalPolicyEvaluation.fail_closed(
-                batch_id=batch.batch_id,
-                evaluated_at=gate_result.evaluated_at,
-                provider_id=provider_id,
-                failure_code="invalid_policy_payload",
-                provider_call_started=True,
-                selected_slot_names=slot_names,
-            )
-        return PersonalPolicyEvaluation(
-            batch_id=batch.batch_id,
-            status=PersonalPolicyEvaluationStatus.EVALUATED,
+            return fail("invalid_policy_payload", provider_call_started=True)
+        return _PolicyDecisionResult(
             decision=decision,
-            evaluated_at=gate_result.evaluated_at,
+            evaluated_at=evaluated_at,
             provider_id=provider_id,
             provider_call_started=True,
+            failure_code=None,
             selected_slot_names=slot_names,
         )
 
@@ -610,6 +741,141 @@ class PersonalPolicyAgent:
             )
         return render_result, request.image_urls
 
+    async def _prepare_body_reaction_render_result(
+        self,
+        *,
+        runtime_key: PersonalRuntimeKey,
+        policy_input: BodyReactionPolicyInput,
+        state: PersonalStateSnapshot,
+        gate_settings: ObservationGateSettings,
+        persona_resolution: PersonaResolution | None,
+        persona_context_seed: PersonaContextSeed | None,
+        persona_definition: PersonaDefinition | None,
+        plugin_context: Context,
+        runtime_config: Mapping[str, Any],
+        provider: Provider,
+    ):
+        source_context = policy_input.source_context
+        event = BodyReactionPolicyPromptContext(
+            source_context=source_context,
+            runtime_config=runtime_config,
+            plugin_context=plugin_context,
+        )
+        request = ProviderRequest(session_id=runtime_key.audience_key)
+        request.provider = provider
+        request.conversation = SimpleNamespace(
+            persona_id=runtime_key.persona_id,
+            cid=None,
+            history=None,
+        )
+        event.set_extra("provider_request", request)
+        build_config = build_interaction_prompt_build_config(plugin_context, event)
+        state_payload = {
+            "attention_state": state.attention_state.value,
+            "availability_state": state.availability_state.value,
+            "last_user_activity_at": state.last_user_activity_at,
+            "last_expression_at": state.last_expression_at,
+            "reply_cooldown_until": state.reply_cooldown_until,
+            "no_action_cooldown_until": state.no_action_cooldown_until,
+            "mute_until": state.mute_until,
+            "usage_day": state.usage_day,
+            "daily_policy_calls": state.daily_policy_calls,
+            "daily_proactive_outputs": state.daily_proactive_outputs,
+            "muted": gate_settings.muted,
+            "quiet_hours": gate_settings.is_quiet_hours(time.time()),
+        }
+        body_reaction_payload = {
+            "source_turn_id": source_context.source_turn_id,
+            "user_text": source_context.user_text,
+            "assistant_text": source_context.assistant_text,
+            "recent_context": [
+                {"role": item.role, "content": item.content}
+                for item in source_context.recent_context
+            ],
+            "sender_id": source_context.sender_id,
+            "sender_name": source_context.sender_name,
+        }
+        session = MessageSession.from_str(source_context.source_umo)
+        session_info = {
+            "user_id": source_context.sender_id or None,
+            "nickname": source_context.sender_name or None,
+            "role": "conversation_participant",
+            "platform_name": event.get_platform_name(),
+            "umo": source_context.source_umo,
+            "group_id": (
+                session.session_id
+                if session.message_type is MessageType.GROUP_MESSAGE
+                else None
+            ),
+            "group_name": None,
+            "is_group": session.message_type is MessageType.GROUP_MESSAGE,
+            "conversation_scope": (
+                "group_multi_user"
+                if session.message_type is MessageType.GROUP_MESSAGE
+                else "private_single_user"
+            ),
+        }
+        collector = RuntimeContextCollector(
+            personal_state=state_payload,
+            session_datetime=_session_datetime_payload(
+                time.time(),
+                gate_settings,
+            ),
+            session_info=session_info,
+            body_reaction_context=body_reaction_payload,
+        )
+        pack = await PromptContextBuilder(
+            event,
+            plugin_context,
+            build_config,
+        ).build(
+            collectors=persona_context_collectors(
+                persona_resolution=persona_resolution,
+                persona_context_seed=persona_context_seed,
+            )
+            + [collector],
+            provider_request=request,
+            include_prompt_extensions=False,
+            scope="personal_body_reaction_policy",
+        )
+        render_result = PromptRenderEngine().render(
+            pack,
+            target=PromptTarget.PERSONAL_POLICY,
+            event=event,
+            plugin_context=plugin_context,
+            config=build_config,
+            provider_request=request,
+            profile=PromptRenderProfile(
+                name="personal_body_reaction_policy",
+                system_prompt=build_body_reaction_policy_system_prompt(),
+                request_prompt=build_body_reaction_policy_prompt(),
+                output_contract=build_personal_policy_output_contract(),
+                history_turns=build_config.personal_policy_history_window_size,
+                history_max_estimated_tokens=(
+                    build_config.personal_policy_history_max_tokens
+                ),
+            ),
+        )
+        effective_persona_context = build_effective_persona_context_from_slots(
+            tuple(pack.slots.values()),
+            definition=persona_definition,
+            memory_snapshot_provider=lambda: get_cached_prompt_memory_snapshot(
+                event,
+                provider_request=request,
+            ),
+            runtime_snapshot=state,
+            scope_key=(
+                persona_context_seed.scope_key
+                if persona_context_seed is not None
+                else None
+            ),
+        )
+        if effective_persona_context is not None:
+            render_result.metadata["effective_persona_context"] = (
+                effective_persona_context.to_dict()
+            )
+        return render_result
+
 
 def _desktop_observation_images(
     plugin_context: Context,
@@ -719,6 +985,68 @@ class PersonalPolicyPromptContext:
 
     def get_sender_name(self) -> str:
         return ""
+
+
+class BodyReactionPolicyPromptContext:
+    """Read-only source-conversation context for a body-reaction decision."""
+
+    def __init__(
+        self,
+        *,
+        source_context: ReplyReadyContext,
+        runtime_config: Mapping[str, Any],
+        plugin_context: Context,
+    ) -> None:
+        source = MessageSession.from_str(source_context.source_umo)
+        platform = plugin_context.get_platform_inst(source.platform_id)
+        metadata = platform.meta() if platform is not None else None
+        self.unified_msg_origin = source_context.source_umo
+        self.session_id = source.session_id
+        self.message_str = source_context.user_text
+        self.message_obj = SimpleNamespace(
+            sender=SimpleNamespace(
+                user_id=source_context.sender_id,
+                nickname=source_context.sender_name,
+            ),
+            group_id=(
+                source.session_id
+                if source.message_type is MessageType.GROUP_MESSAGE
+                else ""
+            ),
+            group=SimpleNamespace(group_name=""),
+        )
+        self.platform_meta = SimpleNamespace(
+            id=source.platform_id,
+            name=metadata.name if metadata is not None else source.platform_id,
+        )
+        self._message_type = source.message_type
+        self._extras: dict[str, Any] = {"_astrbot_config": runtime_config}
+
+    def get_extra(self, key: str | None = None, default=None) -> Any:
+        if key is None:
+            return self._extras
+        return self._extras.get(key, default)
+
+    def set_extra(self, key: str, value: Any) -> None:
+        self._extras[key] = value
+
+    def get_platform_id(self) -> str:
+        return str(self.platform_meta.id)
+
+    def get_platform_name(self) -> str:
+        return str(self.platform_meta.name)
+
+    def get_message_type(self) -> MessageType:
+        return self._message_type
+
+    def get_group_id(self) -> str:
+        return str(self.message_obj.group_id or "")
+
+    def get_sender_id(self) -> str:
+        return str(self.message_obj.sender.user_id or "")
+
+    def get_sender_name(self) -> str:
+        return str(self.message_obj.sender.nickname or "")
 
 
 def _personal_state_payload(

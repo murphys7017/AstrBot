@@ -356,7 +356,9 @@ class InteractionOutputController:
             interaction_config = get_interaction_turn_config(event)
             if interaction_config is not None:
                 return interaction_config
-        runtime_config = self._get_runtime_config(event)
+        runtime_config = get_interaction_turn_runtime_config(event)
+        if runtime_config is None:
+            runtime_config = self._get_runtime_config(event)
         if isinstance(runtime_config, Mapping):
             return load_interaction_agent_config(runtime_config)
         return self.interaction_config
@@ -2605,6 +2607,17 @@ class InteractionOutputController:
             metadata=materialization,
             memory_relevant=finalize and not deferred_by_transaction,
         )
+        if (
+            deferred_by_transaction
+            and resolved_kind == "plugin_persona"
+            and semantic_text.strip()
+        ):
+            turn_state = get_interaction_turn_state(event)
+            if turn_state is not None:
+                for output in reversed(turn_state.visible_outputs):
+                    if output.get("message_id") == message_id:
+                        output["_plugin_output_final_candidate"] = True
+                        break
         if not finalize or deferred_by_transaction:
             return True
         self._materialize_finalized_turn(event)
@@ -2735,12 +2748,29 @@ class InteractionOutputController:
             start=None,
             artifacts=[],
         )
+        turn_state = get_interaction_turn_state(event)
+        final_persona_reply = ""
+        if turn_state is not None and isinstance(start, int) and start >= 0:
+            transaction_outputs = turn_state.visible_outputs[start:]
+            for output in reversed(transaction_outputs):
+                is_candidate = bool(
+                    output.pop("_plugin_output_final_candidate", False)
+                )
+                if (
+                    is_candidate
+                    and output.get("kind") == "plugin_persona"
+                    and str(output.get("text", "") or "").strip()
+                ):
+                    final_persona_reply = str(output["text"]).strip()
+                    break
+            for output in transaction_outputs:
+                output.pop("_plugin_output_final_candidate", None)
+
         if not active or delegated_to_core or not isinstance(start, int):
             return
 
         if pending_artifacts:
             self._append_assistant_artifacts(event, pending_artifacts)
-        turn_state = get_interaction_turn_state(event)
         has_visible_outputs = (
             turn_state is not None and start < len(turn_state.visible_outputs)
         )
@@ -2755,6 +2785,12 @@ class InteractionOutputController:
                 if index < len(turn_state.utterances):
                     turn_state.utterances[index].memory_relevant = memory_relevant
 
+        if final_persona_reply:
+            self._maybe_publish_reply_ready_context(
+                event,
+                final_persona_reply,
+                source_kind="plugin_persona",
+            )
         self._materialize_finalized_turn(event)
         await self._persist_interaction_turn(event)
 

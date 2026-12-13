@@ -36,12 +36,17 @@ from astrbot.core.persona_resolution import (
 from astrbot.core.platform.astr_message_event import (
     INTERACTION_OUTPUT_CONTROLLER_EXTRA_KEY,
 )
+from astrbot.core.platform.message_session import MessageSession
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import supports_personal_runtime
 from astrbot.core.plugin_admission import resolve_event_plugins_name
 from astrbot.core.provider.entities import ProviderRequest
 
-from .body_reaction_queue import BodyReactionHandler, BodyReactionQueue
+from .body_reaction_queue import (
+    DEFAULT_BODY_REACTION_MAX_AGE_SECONDS,
+    BodyReactionHandler,
+    BodyReactionQueue,
+)
 from .config import load_interaction_agent_config
 from .group_reply import is_group_reply_candidate
 from .lifecycle import dispatch_interaction_lifecycle
@@ -70,7 +75,12 @@ from .personal_gate import (
     ObservationGateResult,
     ObservationGateSettings,
 )
-from .personal_policy import PersonalPolicyAgent, PersonalPolicyEvaluation
+from .personal_policy import (
+    BodyReactionPolicyInput,
+    PersonalPolicyAction,
+    PersonalPolicyAgent,
+    PersonalPolicyEvaluation,
+)
 from .personal_state import (
     CompletionFeedback,
     PersonalDeliveryStatus,
@@ -175,6 +185,37 @@ def _runtime_key_hash(key: PersonalRuntimeKey) -> str:
         )
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _build_body_reaction_expression_material(
+    reply_context,
+    reply_intent: str,
+) -> str:
+    lines = [
+        "这是刚完成的一轮跨平台对话。请以来源会话的人格和上下文，"
+        "为桌面呈现生成一句简短、自然的补充表达。",
+        f"用户刚才说：{reply_context.user_text}",
+        f"你在来源会话已经回复：{reply_context.assistant_text}",
+    ]
+    recent_context = []
+    for item in reply_context.recent_context:
+        if (
+            item.role == "user"
+            and item.content == reply_context.user_text
+            or item.role == "assistant"
+            and item.content == reply_context.assistant_text
+        ):
+            continue
+        recent_context.append(f"{item.role}：{item.content}")
+    if recent_context:
+        lines.append("近期对话：\n" + "\n".join(recent_context))
+    lines.extend(
+        (
+            f"桌面表达意图：{reply_intent}",
+            "这条表达只在桌面播放，不要复述来源回复，不要添加没有依据的事实。",
+        )
+    )
+    return "\n".join(line for line in lines if line.strip())
 
 
 def _build_runtime_persona_context_seed(
@@ -532,8 +573,11 @@ class PlatformEventSubmission:
 class RuntimeObservationEventSubmission(PlatformEventSubmission):
     """Manager-owned lifecycle boundary for one runtime observation event."""
 
-    async def admit(self) -> TurnAdmission:
-        return await super().admit(allow_follow_up=False)
+    async def admit(self, *, wait_if_busy: bool = True) -> TurnAdmission:
+        return await super().admit(
+            allow_follow_up=False,
+            wait_if_busy=wait_if_busy,
+        )
 
 
 class _TurnAdmissionGate:
@@ -1919,6 +1963,7 @@ class PersonalRuntimeManager:
         ) = None
         self._observation_wake_scheduler: ObservationWakeScheduler | None = None
         self._body_reaction_queue = BodyReactionQueue()
+        self._body_reaction_delivery_locks: dict[str, asyncio.Lock] = {}
         self._state_repository = state_repository
         self._configuration_resolver: Callable[[str], ConfigurationSelection] | None = (
             None
@@ -1957,6 +2002,313 @@ class PersonalRuntimeManager:
 
     def bind_body_reaction_handler(self, handler: BodyReactionHandler) -> None:
         self._body_reaction_queue.bind_handler(handler)
+
+    async def handle_body_reaction(self, request: BodyReactionRequest) -> None:
+        if not isinstance(request, BodyReactionRequest):
+            return
+        plugin_context = self._plugin_context
+        expression_handler = self._personal_expression_handler
+        if (
+            plugin_context is None
+            or expression_handler is None
+            or self._configuration_resolver is None
+        ):
+            return
+
+        target = request.delivery_target
+        target_session = MessageSession(
+            target.platform_id,
+            MessageType.FRIEND_MESSAGE,
+            target.session_id,
+        )
+        target_umo = str(target_session)
+        delivery_lock = self._body_reaction_delivery_locks.setdefault(
+            target_umo,
+            asyncio.Lock(),
+        )
+        if delivery_lock.locked():
+            logger.debug(
+                "Personal body reaction skipped: reason=delivery_target_busy "
+                "source=%s turn_id=%s target=%s",
+                request.reply_context.source_umo,
+                request.reply_context.source_turn_id,
+                target_umo,
+            )
+            return
+
+        async with delivery_lock:
+            await self._process_body_reaction(
+                request,
+                target_session=target_session,
+                plugin_context=plugin_context,
+                expression_handler=expression_handler,
+            )
+
+    async def _process_body_reaction(
+        self,
+        request: BodyReactionRequest,
+        *,
+        target_session: Any,
+        plugin_context: Any,
+        expression_handler: Callable[
+            [RuntimeObservationEvent, PersonalTurnContext], Awaitable[Any]
+        ],
+    ) -> None:
+        reply_context = request.reply_context
+        if output_target_busy(plugin_context, str(target_session)):
+            logger.debug(
+                "Personal body reaction skipped: reason=delivery_target_busy "
+                "source=%s turn_id=%s target=%s",
+                reply_context.source_umo,
+                reply_context.source_turn_id,
+                target_session,
+            )
+            return
+
+        now = time.time()
+        source_session = MessageSession.from_str(reply_context.source_umo)
+        source_platform = plugin_context.get_platform_inst(source_session.platform_id)
+        source_platform_name = (
+            source_platform.meta().name
+            if source_platform is not None
+            else source_session.platform_id
+        )
+        source_target = RuntimeObservationTarget(
+            platform_id=source_session.platform_id,
+            platform_name=source_platform_name,
+            message_type=source_session.message_type,
+            session_id=source_session.session_id,
+            support_proactive_message=bool(
+                source_platform
+                and source_platform.meta().support_proactive_message
+            ),
+            support_personal_runtime=bool(
+                source_platform
+                and supports_personal_runtime(source_platform.meta())
+            ),
+            group_id=(
+                source_session.session_id
+                if source_session.message_type is MessageType.GROUP_MESSAGE
+                else None
+            ),
+        )
+        selection = self._configuration_resolver(source_session)
+        resolved_runtime = await self._resolve_observation_target_runtime_key(
+            source_target,
+            config_id=selection.config_id,
+            plugin_context=plugin_context,
+            runtime_config=selection.runtime_config,
+        )
+        self._evict_idle_sessions(now=now)
+        runtime = await self._get_or_create_runtime(
+            resolved_runtime.key,
+            plugin_context=plugin_context,
+            runtime_config=selection.runtime_config,
+            persona_resolution=resolved_runtime.persona_resolution,
+        )
+        try:
+            await runtime.ensure_state_restored()
+        except Exception:
+            logger.exception(
+                "Personal body reaction skipped: reason=state_restore_failed "
+                "source=%s turn_id=%s",
+                reply_context.source_umo,
+                reply_context.source_turn_id,
+            )
+            return
+
+        interaction_config = runtime._interaction_config
+        gate_settings = runtime.observation_gate_settings
+        state = runtime.state.snapshot()
+        usage_day = gate_settings.local_datetime(now).date().isoformat()
+        policy_calls = (
+            state.daily_policy_calls if state.usage_day == usage_day else 0
+        )
+        proactive_outputs = (
+            state.daily_proactive_outputs if state.usage_day == usage_day else 0
+        )
+        if (
+            not interaction_config.enabled
+            or not interaction_config.personal_policy_enabled
+            or not gate_settings.state_available
+            or gate_settings.muted
+            or state.mute_until is not None
+            and state.mute_until > now
+            or gate_settings.is_quiet_hours(now)
+            or (
+                gate_settings.daily_policy_call_limit is not None
+                and policy_calls >= gate_settings.daily_policy_call_limit
+            )
+            or (
+                gate_settings.daily_proactive_output_limit is not None
+                and proactive_outputs
+                >= gate_settings.daily_proactive_output_limit
+            )
+        ):
+            logger.debug(
+                "Personal body reaction skipped: reason=policy_gate "
+                "source=%s turn_id=%s",
+                reply_context.source_umo,
+                reply_context.source_turn_id,
+            )
+            return
+
+        if output_target_busy(plugin_context, str(target_session)):
+            logger.debug(
+                "Personal body reaction skipped: reason=delivery_target_busy "
+                "source=%s turn_id=%s target=%s",
+                reply_context.source_umo,
+                reply_context.source_turn_id,
+                target_session,
+            )
+            return
+
+        async def record_provider_call() -> None:
+            runtime.state.record_policy_call(usage_day=usage_day)
+            runtime._persistent_state_dirty = True
+            await runtime._persist_state()
+
+        evaluation = await self._personal_policy_agent.evaluate_body_reaction(
+            runtime_key=runtime.key,
+            policy_input=BodyReactionPolicyInput(source_context=reply_context),
+            state=state,
+            gate_settings=gate_settings,
+            plugin_context=plugin_context,
+            runtime_config=selection.runtime_config,
+            interaction_config=interaction_config,
+            on_provider_call_started=record_provider_call,
+            persona_resolution=runtime.persona_resolution,
+            persona_context_seed=runtime.persona_context_seed,
+            persona_definition=runtime.persona_definition,
+        )
+        if evaluation is None:
+            return
+        runtime.state.record_policy_action(evaluation.decision.action.value)
+        logger.info(
+            "Personal body reaction policy: config_id=%s persona_id=%s "
+            "source_turn_id=%s status=%s action=%s reason=%s failure=%s "
+            "provider_call_started=%s",
+            runtime.key.config_id,
+            runtime.key.persona_id,
+            reply_context.source_turn_id,
+            evaluation.status.value,
+            evaluation.decision.action.value,
+            evaluation.decision.reason_code.value,
+            evaluation.failure_code or "",
+            evaluation.provider_call_started,
+        )
+        if (
+            evaluation.decision.action is not PersonalPolicyAction.EXPRESS
+            or time.time() - reply_context.reply_ready_at
+            >= DEFAULT_BODY_REACTION_MAX_AGE_SECONDS
+            or (
+                runtime.state.last_user_activity_at is not None
+                and runtime.state.last_user_activity_at
+                > reply_context.reply_ready_at
+            )
+            or output_target_busy(plugin_context, str(target_session))
+        ):
+            return
+
+        target_platform = plugin_context.get_platform_inst(target_session.platform_id)
+        if target_platform is None:
+            return
+        target_metadata = target_platform.meta()
+        if not target_metadata.support_proactive_message:
+            return
+        desktop_target = RuntimeObservationTarget(
+            platform_id=target_session.platform_id,
+            platform_name=target_metadata.name,
+            message_type=target_session.message_type,
+            session_id=target_session.session_id,
+            support_proactive_message=True,
+            support_personal_runtime=supports_personal_runtime(target_metadata),
+        )
+        occurred_at = time.time()
+        expression_material = _build_body_reaction_expression_material(
+            reply_context,
+            evaluation.decision.reply_intent,
+        )
+        observation = RuntimeObservation(
+            kind="persona_body_reaction",
+            source="personal_runtime.body_reaction",
+            occurred_at=occurred_at,
+            target_session=desktop_target,
+            correlation_id=reply_context.source_turn_id,
+            expires_at=reply_context.reply_ready_at
+            + DEFAULT_BODY_REACTION_MAX_AGE_SECONDS,
+            payload={"visible_reply_material": expression_material},
+        )
+        event = RuntimeObservationEvent(
+            context=plugin_context,
+            observation=observation,
+        )
+        event.set_extra("interaction.context_target", reply_context.source_umo)
+        event.set_extra("_personal_runtime_source_context", True)
+        event.set_extra(
+            "_personal_runtime_submission_kind",
+            "personal_body_reaction",
+        )
+        event.set_extra(
+            "_personal_action_id",
+            f"body_reaction:{reply_context.source_turn_id}",
+        )
+        event.set_extra("_proactive_scene", "body_reaction")
+
+        def is_body_reaction_current() -> bool:
+            checked_at = time.time()
+            current_state = runtime.state.snapshot()
+            current_usage_day = (
+                gate_settings.local_datetime(checked_at).date().isoformat()
+            )
+            current_outputs = (
+                current_state.daily_proactive_outputs
+                if current_state.usage_day == current_usage_day
+                else 0
+            )
+            return (
+                observation.is_current(checked_at)
+                and checked_at - reply_context.reply_ready_at
+                < DEFAULT_BODY_REACTION_MAX_AGE_SECONDS
+                and (
+                    current_state.last_user_activity_at is None
+                    or current_state.last_user_activity_at
+                    <= reply_context.reply_ready_at
+                )
+                and (
+                    gate_settings.daily_proactive_output_limit is None
+                    or current_outputs
+                    < gate_settings.daily_proactive_output_limit
+                )
+                and not output_target_busy(plugin_context, str(target_session))
+            )
+
+        event.set_extra(
+            "_runtime_observation_pre_output_guard",
+            is_body_reaction_current,
+        )
+        delivered = await self.submit_runtime_observation_event(
+            event,
+            selection.config_id,
+            plugin_context,
+            dict(selection.runtime_config),
+            expression_handler,
+            wait_if_busy=False,
+        )
+        if delivered:
+            runtime.state.apply_completion_feedback(
+                CompletionFeedback(
+                    action_id=f"body_reaction:{reply_context.source_turn_id}",
+                    turn_id=reply_context.source_turn_id,
+                    delivery_status=PersonalDeliveryStatus.DELIVERED,
+                    output_completed_at=time.time(),
+                ),
+                reply_cooldown_seconds=0,
+                usage_day=usage_day,
+                scene="body_reaction",
+            )
+            runtime._persistent_state_dirty = True
+            await runtime._persist_state()
 
     def enqueue_body_reaction(self, request: BodyReactionRequest) -> bool:
         if not self._accepting:
@@ -2244,6 +2596,7 @@ class PersonalRuntimeManager:
         ],
         *,
         bound_runtime: PersonalSessionRuntime | None = None,
+        wait_if_busy: bool = True,
     ) -> Any:
         """Submit an internal observation to the regular per-session runtime."""
         self._ensure_accepting()
@@ -2288,7 +2641,9 @@ class PersonalRuntimeManager:
         try:
             try:
                 if bound_runtime is None:
-                    admission = await submission.admit()
+                    admission = await submission.admit(
+                        wait_if_busy=wait_if_busy,
+                    )
                 else:
                     if self._sessions.get(bound_runtime.key) is not bound_runtime:
                         raise RuntimeError("Bound runtime is no longer active")
@@ -2296,6 +2651,7 @@ class PersonalRuntimeManager:
                     admission = await self._admit(
                         reservation,
                         allow_follow_up=False,
+                        wait_if_busy=wait_if_busy,
                     )
             except TurnDeadlineExceeded as exc:
                 record_interaction_turn_failure(
@@ -2316,6 +2672,8 @@ class PersonalRuntimeManager:
                     },
                 )
                 raise
+            if admission.skipped_busy:
+                return False
             if admission.cleanup_pending:
                 raise RuntimeError(
                     "Personal Runtime output target is awaiting prior turn cleanup"

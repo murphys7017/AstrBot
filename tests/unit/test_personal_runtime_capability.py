@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+import astrbot.core.interaction.personal_runtime as personal_runtime_module
 from astrbot.api.event import request_group_reply_candidate
 from astrbot.core.cron.events import CronMessageEvent
 from astrbot.core.db.sqlite import SQLiteDatabase
@@ -72,7 +73,13 @@ from astrbot.core.interaction.plugin_execution_types import (
     PluginBranchResult,
     PluginGateResolution,
 )
+from astrbot.core.interaction.reply_ready import (
+    BodyReactionDeliveryTarget,
+    BodyReactionRequest,
+    ReplyReadyContext,
+)
 from astrbot.core.interaction.runtime_event import RuntimeObservationEvent
+from astrbot.core.interaction.turn_context import PlatformTurnContextFactory
 from astrbot.core.interaction.turn_coordinator import (
     InteractionTurnCoordinator,
     PluginJobLaunch,
@@ -255,6 +262,155 @@ def _runtime_event(
         payload={"visible_reply_material": "hello"},
     )
     return RuntimeObservationEvent(context=context, observation=observation)
+
+
+def test_body_reaction_turn_keeps_source_context_and_desktop_output_target():
+    source_metadata = PlatformMetadata(
+        name="source",
+        description="source",
+        id="source",
+    )
+    desktop_metadata = PlatformMetadata(
+        name="ag99live",
+        description="desktop",
+        id="desktop",
+        support_proactive_message=True,
+        support_personal_runtime=True,
+    )
+    platforms = {
+        "source": _Platform(source_metadata),
+        "desktop": _Platform(desktop_metadata),
+    }
+    source_config = {"interaction_middleware": {"enabled": True}}
+    selection = SimpleNamespace(
+        config_id="source-profile",
+        runtime_config=source_config,
+        runtime_selection=SimpleNamespace(
+            adapter_binding_id="source-binding",
+            provider_references={},
+        ),
+    )
+    plugin_context = SimpleNamespace(
+        get_platform_inst=platforms.get,
+        get_proactive_schedule=lambda _session: None,
+        astrbot_config_mgr=SimpleNamespace(
+            resolve_configuration_selection=lambda _session: selection
+        ),
+    )
+    observation = RuntimeObservation(
+        kind="persona_body_reaction",
+        source="personal_runtime.body_reaction",
+        occurred_at=1.0,
+        target_session=RuntimeObservationTarget(
+            platform_id="desktop",
+            platform_name="ag99live",
+            message_type=MessageType.FRIEND_MESSAGE,
+            session_id="desktop-client",
+            support_proactive_message=True,
+            support_personal_runtime=True,
+        ),
+        payload={"visible_reply_material": "reaction"},
+    )
+    event = RuntimeObservationEvent(
+        context=plugin_context,
+        observation=observation,
+    )
+    event.set_extra("interaction.context_target", "source:FriendMessage:user-1")
+    event.set_extra("_personal_runtime_source_context", True)
+
+    turn = PlatformTurnContextFactory.create(
+        event,
+        config_id="default",
+        runtime_config={},
+        plugin_context=plugin_context,
+    )
+
+    assert turn.session.unified_msg_origin == "desktop:FriendMessage:desktop-client"
+    assert turn.session.config_id == "source-profile"
+    assert turn.state.runtime_config_snapshot == source_config
+    assert event.get_extra("interaction.context_platform_name") == "source"
+
+
+@pytest.mark.asyncio
+async def test_body_reaction_skips_busy_desktop_before_source_resolution(monkeypatch):
+    manager = PersonalRuntimeManager()
+    request = BodyReactionRequest(
+        reply_context=ReplyReadyContext(
+            source_umo="source:FriendMessage:user-1",
+            source_turn_id="turn-1",
+            persona_id="default",
+            sender_id="user-1",
+            sender_name="User",
+            user_text="hello",
+            assistant_text="hi",
+            recent_context=(),
+            recent_context_includes_current_user=False,
+            recent_context_includes_assistant_reply=False,
+            reply_ready_at=time.time(),
+            source_kind="core_reply",
+        ),
+        delivery_target=BodyReactionDeliveryTarget(
+            platform_id="desktop",
+            session_id="desktop-client",
+        ),
+    )
+    monkeypatch.setattr(
+        personal_runtime_module,
+        "output_target_busy",
+        lambda _context, _target: True,
+    )
+
+    await manager._process_body_reaction(
+        request,
+        target_session=MessageSession(
+            "desktop",
+            MessageType.FRIEND_MESSAGE,
+            "desktop-client",
+        ),
+        plugin_context=object(),
+        expression_handler=AsyncMock(),
+    )
+
+    assert manager._configuration_resolver is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_observation_pre_output_guard_suppresses_stale_candidate(
+    monkeypatch,
+):
+    metadata = _metadata(support_personal_runtime=True)
+    event = _runtime_event(_RuntimeContext(metadata), metadata)
+    turn = SimpleNamespace(event=event, observation=event.observation)
+    expression = PersonaExpressionResult(speech="reaction")
+    middleware = object.__new__(InteractionMiddleware)
+    middleware.plugin_context = SimpleNamespace()
+    middleware._get_runtime_config = lambda _event: {
+        "interaction_middleware": {"enabled": True}
+    }
+    middleware._admit_runtime_config = lambda _event, config: config
+    middleware.prepare_pipeline_event = Mock()
+    middleware.freeze_plugin_admission = AsyncMock()
+    middleware._generate_expression = AsyncMock(return_value=expression)
+    middleware._complete_silent_or_committed_persona_turn = AsyncMock()
+    middleware._emit_immediate_reply_or_record_failure = AsyncMock()
+    monkeypatch.setattr(
+        "astrbot.core.interaction.middleware.dispatch_interaction_lifecycle",
+        AsyncMock(),
+    )
+    event.set_extra("_runtime_observation_pre_output_guard", lambda: False)
+
+    delivered = await middleware.handle_runtime_observation(event, turn)
+
+    assert delivered is False
+    assert event.get_extra("_interaction_runtime_observation_skipped_reason") == (
+        "pre_output_guard"
+    )
+    assert event.get_extra("_interaction_runtime_observation_handled") is True
+    middleware._emit_immediate_reply_or_record_failure.assert_not_awaited()
+    middleware._complete_silent_or_committed_persona_turn.assert_awaited_once_with(
+        event,
+        expression,
+    )
 
 
 async def _submit_direct_output(

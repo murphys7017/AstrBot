@@ -1084,6 +1084,18 @@ class BasePromptRenderer:
                     "observations",
                 ),
             ),
+            (
+                "runtime.body_reaction",
+                "body_reaction",
+                (
+                    "source_turn_id",
+                    "user_text",
+                    "assistant_text",
+                    "recent_context",
+                    "sender_id",
+                    "sender_name",
+                ),
+            ),
         ):
             if self._render_mapping_slot(
                 target,

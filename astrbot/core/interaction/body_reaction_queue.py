@@ -11,6 +11,7 @@ from astrbot import logger
 from .reply_ready import BodyReactionRequest
 
 DEFAULT_MAX_PENDING_BODY_REACTIONS = 64
+DEFAULT_MAX_CONCURRENT_BODY_REACTIONS = 8
 DEFAULT_BODY_REACTION_MAX_AGE_SECONDS = 60.0
 BODY_REACTION_DEDUPE_TTL_SECONDS = 10 * 60.0
 MAX_SEEN_BODY_REACTION_TURNS = 2048
@@ -31,14 +32,18 @@ class BodyReactionQueue:
         self,
         *,
         max_pending: int = DEFAULT_MAX_PENDING_BODY_REACTIONS,
+        max_concurrent_sources: int = DEFAULT_MAX_CONCURRENT_BODY_REACTIONS,
         max_age_seconds: float = DEFAULT_BODY_REACTION_MAX_AGE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_pending <= 0:
             raise ValueError("max_pending must be positive")
+        if max_concurrent_sources <= 0:
+            raise ValueError("max_concurrent_sources must be positive")
         if max_age_seconds <= 0:
             raise ValueError("max_age_seconds must be positive")
         self._max_pending = max_pending
+        self._max_concurrent_sources = max_concurrent_sources
         self._max_age_seconds = max_age_seconds
         self._clock = clock
         self._pending_by_source: dict[str, deque[_QueuedBodyReaction]] = {}
@@ -59,8 +64,7 @@ class BodyReactionQueue:
         if self._handler is not None and self._handler != handler:
             raise RuntimeError("A body reaction handler is already bound")
         self._handler = handler
-        for source_umo in tuple(self._pending_by_source):
-            self._ensure_worker(source_umo)
+        self._start_waiting_workers()
 
     def enqueue(self, request: BodyReactionRequest) -> bool:
         if not self._accepting:
@@ -107,7 +111,7 @@ class BodyReactionQueue:
         source_queue = self._pending_by_source.setdefault(source_umo, deque())
         source_queue.append(_QueuedBodyReaction(request, now))
         self._pending_count += 1
-        self._ensure_worker(source_umo)
+        self._start_waiting_workers()
         return True
 
     async def shutdown(self) -> None:
@@ -132,12 +136,26 @@ class BodyReactionQueue:
         if worker is not None and not worker.done():
             self._source_events[source_umo].set()
             return
+        if (
+            self._handler is None
+            or not self._accepting
+            or len(self._workers) >= self._max_concurrent_sources
+        ):
+            return
         event = self._source_events.setdefault(source_umo, asyncio.Event())
         event.set()
         self._workers[source_umo] = asyncio.create_task(
             self._run_source(source_umo),
             name=f"personal_body_reaction_{hash(source_umo) & 0xFFFF:04x}",
         )
+
+    def _start_waiting_workers(self) -> None:
+        if self._handler is None or not self._accepting:
+            return
+        for source_umo in tuple(self._pending_by_source):
+            if len(self._workers) >= self._max_concurrent_sources:
+                return
+            self._ensure_worker(source_umo)
 
     async def _run_source(self, source_umo: str) -> None:
         worker = asyncio.current_task()
@@ -175,6 +193,7 @@ class BodyReactionQueue:
             else:
                 self._pending_by_source.pop(source_umo, None)
                 self._source_events.pop(source_umo, None)
+            self._start_waiting_workers()
 
     def _pop_next(self, source_umo: str) -> _QueuedBodyReaction | None:
         source_queue = self._pending_by_source.get(source_umo)
@@ -237,5 +256,6 @@ __all__ = [
     "BodyReactionHandler",
     "BodyReactionQueue",
     "DEFAULT_BODY_REACTION_MAX_AGE_SECONDS",
+    "DEFAULT_MAX_CONCURRENT_BODY_REACTIONS",
     "DEFAULT_MAX_PENDING_BODY_REACTIONS",
 ]

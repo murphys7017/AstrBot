@@ -149,6 +149,44 @@ async def test_queue_serializes_per_source_without_blocking_other_sources() -> N
 
 
 @pytest.mark.asyncio
+async def test_queue_bounds_concurrent_sources() -> None:
+    release = asyncio.Event()
+    first_workers_started = asyncio.Event()
+    third_worker_started = asyncio.Event()
+    active_workers = 0
+    maximum_active_workers = 0
+    started_count = 0
+
+    async def handler(_request: BodyReactionRequest) -> None:
+        nonlocal active_workers, maximum_active_workers, started_count
+        active_workers += 1
+        started_count += 1
+        maximum_active_workers = max(maximum_active_workers, active_workers)
+        if started_count == 2:
+            first_workers_started.set()
+        elif started_count == 3:
+            third_worker_started.set()
+        await release.wait()
+        active_workers -= 1
+
+    queue = BodyReactionQueue(max_concurrent_sources=2)
+    queue.bind_handler(handler)
+    assert queue.enqueue(_request("qq:FriendMessage:1", "turn-1"))
+    assert queue.enqueue(_request("qq:FriendMessage:2", "turn-2"))
+    assert queue.enqueue(_request("qq:FriendMessage:3", "turn-3"))
+
+    await first_workers_started.wait()
+    assert not third_worker_started.is_set()
+    assert queue.pending_count == 1
+
+    release.set()
+    await third_worker_started.wait()
+    await queue.shutdown()
+
+    assert maximum_active_workers == 2
+
+
+@pytest.mark.asyncio
 async def test_queue_restarts_source_worker_after_handler_cancellation() -> None:
     first_started = asyncio.Event()
     second_finished = asyncio.Event()

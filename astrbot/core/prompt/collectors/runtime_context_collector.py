@@ -15,18 +15,23 @@ class RuntimeContextCollector(ContextCollectorInterface):
         self,
         *,
         personal_state: Mapping[str, Any],
-        observation_batch: Mapping[str, Any],
-        observation_features: Mapping[str, Any],
         session_datetime: Mapping[str, Any],
         session_info: Mapping[str, Any],
+        observation_batch: Mapping[str, Any] | None = None,
+        observation_features: Mapping[str, Any] | None = None,
+        body_reaction_context: Mapping[str, Any] | None = None,
     ) -> None:
         self._values = {
             "runtime.personal_state": dict(personal_state),
-            "runtime.observation_batch": dict(observation_batch),
-            "runtime.observation_features": dict(observation_features),
             "session.datetime": dict(session_datetime),
             "session.user_info": dict(session_info),
         }
+        if observation_batch is not None:
+            self._values["runtime.observation_batch"] = dict(observation_batch)
+        if observation_features is not None:
+            self._values["runtime.observation_features"] = dict(observation_features)
+        if body_reaction_context is not None:
+            self._values["runtime.body_reaction"] = dict(body_reaction_context)
 
     async def collect(
         self,

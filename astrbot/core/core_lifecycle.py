@@ -407,6 +407,9 @@ class AstrBotCoreLifecycle:
         self.personal_runtime_manager.bind_personal_expression_handler(
             self.interaction_middleware.handle_runtime_observation
         )
+        self.personal_runtime_manager.bind_body_reaction_handler(
+            self.personal_runtime_manager.handle_body_reaction
+        )
 
         async def dispatch_proactive_message(session, message_chain, finalize=True):
             selection = self.astrbot_config_mgr.resolve_configuration_selection(session)

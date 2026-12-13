@@ -66,6 +66,7 @@ _PERSONAL_POLICY_SLOT_NAMES = frozenset(
         "runtime.personal_state",
         "runtime.observation_batch",
         "runtime.observation_features",
+        "runtime.body_reaction",
     }
 )
 

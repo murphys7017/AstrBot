@@ -513,6 +513,20 @@ class InteractionMiddleware:
             ):
                 await self._suppress_duplicate_personal_expression(event)
                 return False
+            pre_output_guard = event.get_extra(
+                "_runtime_observation_pre_output_guard"
+            )
+            if callable(pre_output_guard) and not pre_output_guard():
+                event.set_extra(
+                    "_interaction_runtime_observation_skipped_reason",
+                    "pre_output_guard",
+                )
+                await self._complete_silent_or_committed_persona_turn(
+                    event,
+                    expression,
+                )
+                event.set_extra("_interaction_runtime_observation_handled", True)
+                return False
             delivered = await self._emit_immediate_reply_or_record_failure(
                 event,
                 expression,
