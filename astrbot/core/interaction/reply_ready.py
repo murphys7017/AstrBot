@@ -15,6 +15,8 @@ MAX_REPLY_READY_CONTEXT_MESSAGE_CHARS = 1000
 MAX_REPLY_READY_USER_TEXT_CHARS = 2000
 MAX_REPLY_READY_ASSISTANT_TEXT_CHARS = 4000
 
+ReplyReadySourceKind = Literal["core_reply", "plugin_persona", "persona_reply"]
+
 
 @dataclass(frozen=True, slots=True)
 class ReplyContextMessage:
@@ -35,7 +37,7 @@ class ReplyReadyContext:
     recent_context_includes_current_user: bool
     recent_context_includes_assistant_reply: bool
     reply_ready_at: float
-    source_kind: Literal["core_reply", "plugin_persona"]
+    source_kind: ReplyReadySourceKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +64,7 @@ def build_reply_ready_context(
     event: Any,
     assistant_text: str,
     *,
-    source_kind: Literal["core_reply", "plugin_persona"],
+    source_kind: ReplyReadySourceKind,
 ) -> ReplyReadyContext | None:
     resolved_assistant_text = str(assistant_text or "").strip()
     turn_state = get_interaction_turn_state(event)

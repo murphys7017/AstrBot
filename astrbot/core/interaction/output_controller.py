@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import aclosing, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from astrbot import logger
@@ -90,6 +90,7 @@ from .plugin_execution_types import (
     PLUGIN_OUTPUT_DELIVERY_IDENTITY_EXTRA_KEY,
 )
 from .reply_ready import (
+    ReplyReadySourceKind,
     build_reply_ready_context,
     publish_reply_ready_context,
 )
@@ -1801,6 +1802,8 @@ class InteractionOutputController:
             ]
             if emitted_text and message_kind == "immediate_reply":
                 set_interaction_turn_immediate_reply(event, emitted_text)
+                if status == "completed":
+                    self._publish_persona_reply_when_confirmed(event, emitted_text)
             # For WebChat, Persona actions are part of the accepted result even
             # when no separate motion downlink exists.  OLV keeps the stricter
             # rule: an action is materialized only after the adapter accepts it.
@@ -2263,6 +2266,11 @@ class InteractionOutputController:
                 return False
             semantic_text = message.get_plain_text()
             set_interaction_turn_immediate_reply(event, semantic_text)
+            if (
+                prepared_expression is not None
+                and not prepared_expression.metadata.get("interaction.local_fallback")
+            ):
+                self._publish_persona_reply_when_confirmed(event, semantic_text)
             set_interaction_turn_immediate_persona_state(
                 event,
                 segments=(
@@ -4342,12 +4350,35 @@ class InteractionOutputController:
             event.stop_event()
         return None
 
+    def confirm_persona_reply_route(self, event: AstrMessageEvent) -> None:
+        turn_state = get_interaction_turn_state(event)
+        if turn_state is not None:
+            turn_state.persona_reply_route_confirmed = True
+            self._publish_persona_reply_when_confirmed(event)
+
+    def _publish_persona_reply_when_confirmed(
+        self,
+        event: AstrMessageEvent,
+        assistant_text: str | None = None,
+    ) -> None:
+        turn_state = get_interaction_turn_state(event)
+        if turn_state is None or turn_state.reply_ready_published:
+            return
+        if assistant_text is not None:
+            turn_state.persona_reply_ready_text = assistant_text
+        if turn_state.persona_reply_route_confirmed:
+            self._maybe_publish_reply_ready_context(
+                event,
+                turn_state.persona_reply_ready_text,
+                source_kind="persona_reply",
+            )
+
     def _maybe_publish_reply_ready_context(
         self,
         event: AstrMessageEvent,
         assistant_text: str,
         *,
-        source_kind: Literal["core_reply", "plugin_persona"],
+        source_kind: ReplyReadySourceKind,
     ) -> None:
         try:
             self._publish_reply_ready_context_for_event(
@@ -4368,7 +4399,7 @@ class InteractionOutputController:
         event: AstrMessageEvent,
         assistant_text: str,
         *,
-        source_kind: Literal["core_reply", "plugin_persona"],
+        source_kind: ReplyReadySourceKind,
     ) -> None:
         if self.plugin_context is None or not assistant_text.strip():
             return

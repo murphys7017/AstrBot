@@ -380,6 +380,8 @@ class InteractionTurnState:
     plugin_output_transaction_pending_deliveries: list[Any] = field(
         default_factory=list
     )
+    persona_reply_route_confirmed: bool = False
+    persona_reply_ready_text: str = ""
     reply_ready_published: bool = False
     plugin_output_last_mode: str | None = None
     plugin_output_last_kind: str | None = None

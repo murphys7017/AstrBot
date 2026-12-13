@@ -2346,8 +2346,13 @@ async def test_immediate_text_override_keeps_persona_tool_rich_output():
 @pytest.mark.asyncio
 async def test_rejected_segmented_text_override_preserves_original_visible_reply():
     class Event:
+        unified_msg_origin = "qq:FriendMessage:user-1"
+
         def __init__(self):
-            self._extras = {"_interaction_emitting_immediate_reply": True}
+            self._extras = {}
+
+        def get_message_type(self):
+            return MessageType.FRIEND_MESSAGE
 
         def get_extra(self, key, default=None):
             return self._extras.get(key, default)
@@ -2357,6 +2362,12 @@ async def test_rejected_segmented_text_override_preserves_original_visible_reply
 
     controller = object.__new__(InteractionOutputController)
     delivered = []
+    reply_contexts = []
+    controller.plugin_context = SimpleNamespace(
+        list_interaction_reply_ready_consumers=lambda *, event: [
+            SimpleNamespace(enqueue_reply_ready=reply_contexts.append)
+        ]
+    )
     controller._collect_result_contributions = AsyncMock(
         return_value=[
             InteractionResultContribution(
@@ -2387,14 +2398,24 @@ async def test_rejected_segmented_text_override_preserves_original_visible_reply
         metadata={"interaction.persona_result_id": "result-1"},
     )
 
-    await controller.capture_message_chain(
-        MessageChain([Plain(persona.speech)]),
-        Event(),
-        prepared_expression=persona,
+    event = Event()
+    ensure_interaction_turn_state(event, turn_id="turn-persona-reply")
+    set_interaction_turn_runtime_config(
+        event,
+        {
+            "platform_settings": {
+                "persona_body_reaction_source_sessions": [event.unified_msg_origin]
+            }
+        },
     )
+    controller.confirm_persona_reply_route(event)
+    await controller.emit_immediate_spoken_reply(persona, event)
 
     assert len(delivered) == 1
     assert delivered[0].get_plain_text() == "original reply"
+    assert [(item.source_kind, item.assistant_text) for item in reply_contexts] == [
+        ("persona_reply", "original reply")
+    ]
 
 
 @pytest.mark.asyncio

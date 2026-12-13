@@ -1125,6 +1125,8 @@ class InteractionMiddleware:
                 )
                 route = await self._run_core_router(event, interaction_config)
                 if route.route_mode is not InteractionRouteMode.HYBRID:
+                    if route.route_mode is InteractionRouteMode.PERSONA:
+                        self.output_controller.confirm_persona_reply_route(event)
                     result = await asyncio.gather(
                         persona_task,
                         return_exceptions=True,
@@ -1151,6 +1153,7 @@ class InteractionMiddleware:
             self._forward_to_core(event)
             return
 
+        self.output_controller.confirm_persona_reply_route(event)
         expression = await persona_task
         if (
             expression is None
