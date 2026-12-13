@@ -55,6 +55,7 @@ from astrbot.core.interaction.turn_state import (
     set_interaction_turn_immediate_persona_state,
     set_interaction_turn_immediate_reply,
     set_interaction_turn_pipeline_output_suppressed,
+    set_interaction_turn_plugin_output_transaction,
     set_interaction_turn_runtime_config,
     transition_interaction_turn_status,
 )
@@ -2567,37 +2568,21 @@ async def test_plugin_output_transaction_publishes_only_final_persona_reply(
     class Consumer:
         plugin_id = "body-reaction-test"
 
-        def __init__(self):
+        def __init__(self, delivery_order):
             self.contexts = []
+            self.delivery_order = delivery_order
 
         def enqueue_reply_ready(self, context):
             self.contexts.append(context)
+            self.delivery_order.append(f"publish:{context.assistant_text}")
             return True
 
     event = Event()
     turn_state = ensure_interaction_turn_state(event)
     turn_state.persona_id = "persona-1"
-    turn_state.plugin_output_transaction_active = True
-    turn_state.plugin_output_transaction_start = 0
-    turn_state.visible_outputs.extend(
-        [
-            {
-                "kind": "plugin_persona",
-                "text": "intermediate output",
-                "_plugin_output_final_candidate": True,
-            },
-            {
-                "kind": "plugin_direct",
-                "text": "attachment notice",
-            },
-            {
-                "kind": "plugin_persona",
-                "text": "final output",
-                "_plugin_output_final_candidate": True,
-            },
-        ]
-    )
-    consumer = Consumer()
+    set_interaction_turn_plugin_output_transaction(event, active=True)
+    delivery_order = []
+    consumer = Consumer(delivery_order)
     controller = object.__new__(InteractionOutputController)
     controller.plugin_context = SimpleNamespace(
         list_interaction_reply_ready_consumers=lambda *, event: [consumer]
@@ -2609,8 +2594,64 @@ async def test_plugin_output_transaction_publishes_only_final_persona_reply(
             ]
         }
     }
+    controller._get_interaction_config = lambda _event: SimpleNamespace()
+    controller._render_visible_reply = AsyncMock(
+        side_effect=lambda _event, request: PersonaExpressionResult(
+            speech=request.source_text
+        )
+    )
+    controller._collect_result_contributions = AsyncMock(return_value=[])
+    controller._prepare_model_expression = AsyncMock(
+        side_effect=lambda _event, message, **_kwargs: message
+    )
+    output_sequence = 0
+
+    def next_output_segment_id(_event, _kind):
+        nonlocal output_sequence
+        output_sequence += 1
+        return f"output-{output_sequence}"
+
+    controller._next_output_segment_id = next_output_segment_id
+    controller.build_platform_output_base_extras = lambda *_args, **_kwargs: {}
+    controller._apply_post_materialization_contributions = AsyncMock()
+    controller.materialize_interaction_outbound_message = AsyncMock(
+        side_effect=lambda _event, message, **_kwargs: (message, {})
+    )
+
+    async def deliver_visible_message(
+        _event,
+        _message,
+        *,
+        semantic_text,
+        output_segment_id,
+        **_kwargs,
+    ):
+        delivery_order.append(f"deliver:{semantic_text}")
+        return [output_segment_id]
+
+    controller._deliver_visible_message = AsyncMock(
+        side_effect=deliver_visible_message
+    )
     controller._materialize_finalized_turn = Mock()
     controller._persist_interaction_turn = AsyncMock()
+
+    assert await controller.capture_plugin_output(
+        MessageChain([Plain("intermediate output")]),
+        event,
+        mode="persona",
+    )
+    assert await controller.capture_plugin_output(
+        MessageChain([Image("attachment.png")]),
+        event,
+        mode="direct",
+    )
+    assert await controller.capture_plugin_output(
+        MessageChain([Plain("final output")]),
+        event,
+        mode="persona",
+    )
+    assert delivery_order == []
+    assert turn_state.visible_outputs == []
 
     await controller.finalize_plugin_output_transaction(
         event,
@@ -2621,10 +2662,22 @@ async def test_plugin_output_transaction_publishes_only_final_persona_reply(
     if expected_publications:
         assert consumer.contexts[0].assistant_text == "final output"
         assert consumer.contexts[0].source_kind == "plugin_persona"
-    assert all(
-        "_plugin_output_final_candidate" not in output
-        for output in turn_state.visible_outputs
-    )
+        assert delivery_order[0] == "publish:final output"
+    else:
+        assert delivery_order[0] == "deliver:intermediate output"
+    assert delivery_order[-3:] == [
+        "deliver:intermediate output",
+        "deliver:",
+        "deliver:final output",
+    ]
+    assert turn_state.plugin_output_transaction_pending_deliveries == []
+    assert [output["text"] for output in turn_state.visible_outputs] == [
+        "intermediate output",
+        "final output",
+    ]
+    assert [
+        output["memory_relevant"] for output in turn_state.visible_outputs
+    ] == ([False, False] if delegated_to_core else [False, True])
 
 
 @pytest.mark.asyncio

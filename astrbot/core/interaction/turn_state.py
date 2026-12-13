@@ -377,6 +377,9 @@ class InteractionTurnState:
     plugin_output_transaction_artifacts: list[dict[str, Any]] = field(
         default_factory=list
     )
+    plugin_output_transaction_pending_deliveries: list[Any] = field(
+        default_factory=list
+    )
     reply_ready_published: bool = False
     plugin_output_last_mode: str | None = None
     plugin_output_last_kind: str | None = None
@@ -1170,14 +1173,19 @@ def set_interaction_turn_plugin_output_transaction(
     artifacts: list[dict[str, Any]] | None = None,
 ) -> None:
     state = ensure_interaction_turn_state(event)
+    was_active = state.plugin_output_transaction_active
     if active is not None:
         state.plugin_output_transaction_active = bool(active)
+    if state.plugin_output_transaction_active and not was_active:
+        state.plugin_output_transaction_pending_deliveries.clear()
     if start is not None or not state.plugin_output_transaction_active:
         state.plugin_output_transaction_start = start
     if artifacts is not None:
         state.plugin_output_transaction_artifacts = [
             dict(item) for item in artifacts if isinstance(item, dict)
         ]
+    if not state.plugin_output_transaction_active:
+        state.plugin_output_transaction_pending_deliveries.clear()
     # Compatibility projection only.
     event.set_extra(
         "_interaction_plugin_output_transaction_active",
@@ -1193,6 +1201,21 @@ def set_interaction_turn_plugin_output_transaction(
         if state.plugin_output_transaction_artifacts
         else None,
     )
+
+
+def append_interaction_turn_plugin_output_delivery(event, delivery: Any) -> bool:
+    state = get_interaction_turn_state(event)
+    if state is None or not state.plugin_output_transaction_active:
+        return False
+    state.plugin_output_transaction_pending_deliveries.append(delivery)
+    return True
+
+
+def get_interaction_turn_plugin_output_deliveries(event) -> list[Any]:
+    state = get_interaction_turn_state(event)
+    if state is None:
+        return []
+    return list(state.plugin_output_transaction_pending_deliveries)
 
 
 def get_interaction_turn_tool_stage_observation_records(

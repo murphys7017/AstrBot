@@ -100,6 +100,7 @@ from .turn_state import (
     InteractionFinalOutputStatus,
     add_interaction_turn_stream_observation_task,
     append_interaction_turn_assistant_artifacts,
+    append_interaction_turn_plugin_output_delivery,
     append_interaction_turn_visible_output,
     begin_interaction_turn_delivery_receipt,
     begin_interaction_turn_plugin_output_transaction,
@@ -115,6 +116,7 @@ from .turn_state import (
     get_interaction_turn_immediate_persona_segments,
     get_interaction_turn_immediate_reply,
     get_interaction_turn_persona_stream_state,
+    get_interaction_turn_plugin_output_deliveries,
     get_interaction_turn_plugin_output_transaction,
     get_interaction_turn_runtime_config,
     get_interaction_turn_state,
@@ -224,6 +226,17 @@ class PersonaSegmentStreamOutcome:
     emitted: bool
     status: str
     failure_reason: str | None = None
+
+
+@dataclass(slots=True)
+class _DeferredPluginVisibleOutput:
+    message: MessageChain
+    message_kind: str
+    platform_extras: dict[str, Any] | None
+    output_segment_id: str
+    semantic_text: str
+    materialization: dict[str, Any]
+    is_final_persona: bool
 
 
 class InteractionOutputController:
@@ -2589,6 +2602,28 @@ class InteractionOutputController:
                 persona_result_id=persona_result_id,
                 materialization=materialization,
             )
+        if deferred_by_transaction:
+            deferred_output = _DeferredPluginVisibleOutput(
+                message=message,
+                message_kind=resolved_kind,
+                platform_extras=(
+                    dict(resolved_platform_extras)
+                    if resolved_platform_extras is not None
+                    else None
+                ),
+                output_segment_id=message_id,
+                semantic_text=semantic_text,
+                materialization=dict(materialization),
+                is_final_persona=(
+                    resolved_kind == "plugin_persona"
+                    and bool(semantic_text.strip())
+                ),
+            )
+            if append_interaction_turn_plugin_output_delivery(
+                event,
+                deferred_output,
+            ):
+                return True
         delivered_message_ids = await self._deliver_visible_message(
             event,
             message,
@@ -2607,17 +2642,6 @@ class InteractionOutputController:
             metadata=materialization,
             memory_relevant=finalize and not deferred_by_transaction,
         )
-        if (
-            deferred_by_transaction
-            and resolved_kind == "plugin_persona"
-            and semantic_text.strip()
-        ):
-            turn_state = get_interaction_turn_state(event)
-            if turn_state is not None:
-                for output in reversed(turn_state.visible_outputs):
-                    if output.get("message_id") == message_id:
-                        output["_plugin_output_final_candidate"] = True
-                        break
         if not finalize or deferred_by_transaction:
             return True
         self._materialize_finalized_turn(event)
@@ -2742,6 +2766,7 @@ class InteractionOutputController:
         active, start, pending_artifacts = (
             get_interaction_turn_plugin_output_transaction(event)
         )
+        pending_deliveries = get_interaction_turn_plugin_output_deliveries(event)
         set_interaction_turn_plugin_output_transaction(
             event,
             active=False,
@@ -2749,28 +2774,34 @@ class InteractionOutputController:
             artifacts=[],
         )
         turn_state = get_interaction_turn_state(event)
-        final_persona_reply = ""
-        if turn_state is not None and isinstance(start, int) and start >= 0:
-            transaction_outputs = turn_state.visible_outputs[start:]
-            for output in reversed(transaction_outputs):
-                is_candidate = bool(
-                    output.pop("_plugin_output_final_candidate", False)
-                )
-                if (
-                    is_candidate
-                    and output.get("kind") == "plugin_persona"
-                    and str(output.get("text", "") or "").strip()
-                ):
-                    final_persona_reply = str(output["text"]).strip()
-                    break
-            for output in transaction_outputs:
-                output.pop("_plugin_output_final_candidate", None)
-
-        if not active or delegated_to_core or not isinstance(start, int):
+        if not active:
+            return
+        if delegated_to_core:
+            await self._deliver_deferred_plugin_outputs(event, pending_deliveries)
+            return
+        if not isinstance(start, int):
+            await self._deliver_deferred_plugin_outputs(event, pending_deliveries)
             return
 
         if pending_artifacts:
             self._append_assistant_artifacts(event, pending_artifacts)
+        final_persona_reply = next(
+            (
+                output.semantic_text.strip()
+                for output in reversed(pending_deliveries)
+                if isinstance(output, _DeferredPluginVisibleOutput)
+                and output.is_final_persona
+            ),
+            "",
+        )
+        if final_persona_reply:
+            self._maybe_publish_reply_ready_context(
+                event,
+                final_persona_reply,
+                source_kind="plugin_persona",
+            )
+        await self._deliver_deferred_plugin_outputs(event, pending_deliveries)
+
         has_visible_outputs = (
             turn_state is not None and start < len(turn_state.visible_outputs)
         )
@@ -2785,14 +2816,35 @@ class InteractionOutputController:
                 if index < len(turn_state.utterances):
                     turn_state.utterances[index].memory_relevant = memory_relevant
 
-        if final_persona_reply:
-            self._maybe_publish_reply_ready_context(
-                event,
-                final_persona_reply,
-                source_kind="plugin_persona",
-            )
         self._materialize_finalized_turn(event)
         await self._persist_interaction_turn(event)
+
+    async def _deliver_deferred_plugin_outputs(
+        self,
+        event: AstrMessageEvent,
+        pending_deliveries: list[Any],
+    ) -> None:
+        for output in pending_deliveries:
+            if not isinstance(output, _DeferredPluginVisibleOutput):
+                continue
+            delivered_message_ids = await self._deliver_visible_message(
+                event,
+                output.message,
+                message_kind=output.message_kind,
+                platform_extras=output.platform_extras,
+                output_segment_id=output.output_segment_id,
+                allow_segmented_reply=True,
+                semantic_text=output.semantic_text,
+            )
+            self._record_visible_output(
+                event,
+                message_kind=output.message_kind,
+                text=output.semantic_text,
+                message_id=output.output_segment_id,
+                delivered_message_ids=delivered_message_ids,
+                metadata=output.materialization,
+                memory_relevant=False,
+            )
 
     @staticmethod
     def _begin_plugin_output_transaction(event: AstrMessageEvent) -> bool:
