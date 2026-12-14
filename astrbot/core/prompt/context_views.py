@@ -109,14 +109,14 @@ _PERSONA_CONTEXT_VIEWS: dict[PromptContextView, PromptContextViewSpec] = {
         allowed_slot_names=_PERSONA_BASE_CONTEXT_SLOTS | _PERSONA_MEDIA_CONTEXT_SLOTS,
         # Direct Persona views inherit the configured candidate window from
         # the render profile. Token budgets still bound the selected history.
-        history_max_estimated_tokens=3000,
+        history_max_estimated_tokens=16000,
     ),
     PromptContextView.OLV_STREAM: PromptContextViewSpec(
         name=PromptContextView.OLV_STREAM,
         target=PromptTarget.PERSONA,
         source_requirement=PromptContextSourceRequirement.BASE_ONLY,
         allowed_slot_names=_PERSONA_BASE_CONTEXT_SLOTS | _PERSONA_MEDIA_CONTEXT_SLOTS,
-        history_max_estimated_tokens=3000,
+        history_max_estimated_tokens=16000,
     ),
     PromptContextView.FINAL_RESULT: PromptContextViewSpec(
         name=PromptContextView.FINAL_RESULT,
@@ -125,7 +125,7 @@ _PERSONA_CONTEXT_VIEWS: dict[PromptContextView, PromptContextViewSpec] = {
         allowed_slot_names=(
             _PERSONA_BASE_CONTEXT_SLOTS | {"memory.topic_state", "memory.short_term"}
         ),
-        history_max_estimated_tokens=3000,
+        history_max_estimated_tokens=16000,
         requires_media_context=False,
     ),
     PromptContextView.PROGRESS: PromptContextViewSpec(

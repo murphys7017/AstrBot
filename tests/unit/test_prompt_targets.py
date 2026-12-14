@@ -506,7 +506,7 @@ def test_direct_persona_views_preserve_configured_history_candidate_window(view,
     budget = rendered.metadata["context_budgets"]["conversation_history"]
     assert budget["limit_amount"] == window
     assert budget["retained_amount"] == expected
-    assert budget["limit_estimated_tokens"] == 3000
+    assert budget["limit_estimated_tokens"] == 16000
     assert pack == original
 
 
@@ -529,7 +529,7 @@ def test_persona_turn_plan_view_bounds_history_and_keeps_persona_extension():
     assert "extension.system" in selected
     assert "AG99live Companion Identity" in _rendered_prompt_text(result)
     assert history_budget["limit_amount"] == 300
-    assert history_budget["limit_estimated_tokens"] == 3000
+    assert history_budget["limit_estimated_tokens"] == 16000
     continuity_messages = [
         message
         for message in result.messages
@@ -688,7 +688,7 @@ def test_persona_history_keeps_relevant_old_anchor_after_recent_compaction():
     projection = history.meta["persona_history_projection"]
 
     assert projection["candidate_turn_count"] == 60
-    assert projection["recent_turn_count"] < 28
+    assert projection["recent_turn_count"] < 60
     assert projection["anchor_turn_count"] >= 1
     assert any(
         turn["user_message"]["content"].startswith("星图计划")

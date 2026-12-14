@@ -1522,8 +1522,8 @@ def test_short_reply_prompt_guides_daily_dialogue_without_blocking_detail():
     prompt = _build_expression_prompt(PersonaExpressionRequest(short_reply=True))
 
     assert "【日常对话长度】" in prompt
-    assert "优先一到两句" in prompt
-    assert "对方明确要求详细说明" in prompt
+    assert "不设固定字数或句数" in prompt
+    assert "多部分请求应逐项回应" in prompt
 
     direct_prompt = _build_expression_prompt(
         PersonaExpressionRequest(
@@ -1535,7 +1535,8 @@ def test_short_reply_prompt_guides_daily_dialogue_without_blocking_detail():
     assert "【日常对话长度】" in direct_prompt
     system_prompt = build_persona_runtime_system_prompt(require_turn_action=True)
     assert "【人格与关系】" not in system_prompt
-    assert "日常交流默认像熟悉的人之间接话一样简短" in system_prompt
+    assert "像熟悉的人持续交谈" in system_prompt
+    assert "参考牧濑红莉栖" not in system_prompt
 
 
 def test_visible_reply_material_profile_hides_redundant_media_slots():
