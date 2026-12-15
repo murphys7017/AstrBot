@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import CursorResult, Row, Text, cast, literal
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
@@ -24,6 +25,7 @@ from astrbot.core.db.po import (
     PlatformSession,
     PlatformStat,
     Preference,
+    PromptHistoryCheckpoint,
     ProviderStat,
     SessionProjectRelation,
     SQLModel,
@@ -513,6 +515,59 @@ class SQLiteDatabase(BaseDatabase):
                 await session.execute(query)
         return await self.get_conversation_by_id(cid)
 
+    async def get_prompt_history_checkpoint(
+        self,
+        conversation_id: str,
+    ) -> PromptHistoryCheckpoint | None:
+        async with self.get_db() as session:
+            return await session.get(PromptHistoryCheckpoint, conversation_id)
+
+    async def upsert_prompt_history_checkpoint(
+        self,
+        *,
+        conversation_id: str,
+        summary: str,
+        covered_turn_count: int,
+        covered_prefix_digest: str,
+        expected_epoch: int,
+        history_epoch: int,
+    ) -> PromptHistoryCheckpoint | None:
+        try:
+            async with self.get_db() as session:
+                async with session.begin():
+                    conversation_result = await session.execute(
+                        select(ConversationV2).where(
+                            col(ConversationV2.conversation_id) == conversation_id
+                        )
+                    )
+                    if conversation_result.scalar_one_or_none() is None:
+                        return None
+                    checkpoint = await session.get(
+                        PromptHistoryCheckpoint,
+                        conversation_id,
+                    )
+                    if checkpoint is None:
+                        if expected_epoch != 0:
+                            return None
+                        checkpoint = PromptHistoryCheckpoint(
+                            conversation_id=conversation_id,
+                            summary=summary,
+                            covered_turn_count=covered_turn_count,
+                            covered_prefix_digest=covered_prefix_digest,
+                            history_epoch=history_epoch,
+                        )
+                        session.add(checkpoint)
+                    else:
+                        if checkpoint.history_epoch != expected_epoch:
+                            return None
+                        checkpoint.summary = summary
+                        checkpoint.covered_turn_count = covered_turn_count
+                        checkpoint.covered_prefix_digest = covered_prefix_digest
+                        checkpoint.history_epoch = history_epoch
+                return checkpoint
+        except IntegrityError:
+            return None
+
     async def insert_core_execution_record(
         self,
         record: CoreExecutionRecord,
@@ -577,6 +632,11 @@ class SQLiteDatabase(BaseDatabase):
                     ),
                 )
                 await session.execute(
+                    delete(PromptHistoryCheckpoint).where(
+                        col(PromptHistoryCheckpoint.conversation_id) == cid,
+                    ),
+                )
+                await session.execute(
                     delete(ConversationV2).where(
                         col(ConversationV2.conversation_id) == cid,
                     ),
@@ -592,6 +652,13 @@ class SQLiteDatabase(BaseDatabase):
                 await session.execute(
                     delete(CoreExecutionRecord).where(
                         col(CoreExecutionRecord.conversation_id).in_(conversation_ids)
+                    )
+                )
+                await session.execute(
+                    delete(PromptHistoryCheckpoint).where(
+                        col(PromptHistoryCheckpoint.conversation_id).in_(
+                            conversation_ids
+                        )
                     )
                 )
                 await session.execute(

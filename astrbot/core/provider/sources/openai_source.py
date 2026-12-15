@@ -701,8 +701,56 @@ class ProviderOpenAIOfficial(Provider):
         )
 
         llm_response = await self._parse_openai_completion(completion, tools)
+        self._log_prompt_cache_usage(
+            completion,
+            model=payloads.get("model"),
+            stream=False,
+        )
 
         return llm_response
+
+    def _log_prompt_cache_usage(
+        self,
+        completion: ChatCompletion,
+        *,
+        model: str | None,
+        stream: bool,
+    ) -> None:
+        usage = getattr(completion, "usage", None)
+
+        def read(source: object, key: str) -> int | None:
+            value = source.get(key) if isinstance(source, dict) else getattr(source, key, None)
+            return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+        prompt_tokens = read(usage, "prompt_tokens")
+        details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(
+            usage, "prompt_tokens_details", None
+        )
+        cached_tokens = read(details, "cached_tokens")
+        if cached_tokens is None:
+            cached_tokens = read(usage, "prompt_cache_hit_tokens")
+        miss_tokens = read(usage, "prompt_cache_miss_tokens")
+        if miss_tokens is None and prompt_tokens is not None and cached_tokens is not None:
+            miss_tokens = max(0, prompt_tokens - cached_tokens)
+        hit_rate = (
+            f"{cached_tokens / prompt_tokens * 100:.1f}%"
+            if prompt_tokens and cached_tokens is not None
+            else "unavailable"
+        )
+        logger.info(
+            "DIAG prompt.cache provider_type=%s model=%s mode=%s "
+            "total_input_tokens=%s cache_read_tokens=%s cache_write_tokens=%s "
+            "uncached_input_tokens=%s hit_rate=%s usage_source=%s",
+            self.provider_config.get("type", "openai"),
+            model or self.get_model(),
+            "stream" if stream else "non_stream",
+            prompt_tokens if prompt_tokens is not None else "unavailable",
+            cached_tokens if cached_tokens is not None else "unavailable",
+            "unavailable",
+            miss_tokens if miss_tokens is not None else "unavailable",
+            hit_rate,
+            "openai_usage" if usage is not None else "unavailable",
+        )
 
     async def _query_stream(
         self,
@@ -825,6 +873,11 @@ class ProviderOpenAIOfficial(Provider):
                 tools,
                 preserve_whitespace=True,
                 allow_empty_output=bool(streamed_text.strip()) and not has_final_text,
+            )
+            self._log_prompt_cache_usage(
+                final_completion,
+                model=payloads.get("model"),
+                stream=True,
             )
             if streamed_text.strip() and not has_final_text:
                 llm_response.completion_text = streamed_text

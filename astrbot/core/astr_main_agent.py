@@ -198,10 +198,6 @@ class MainAgentBuildConfig:
     """Ratio of current context tokens to keep exact during llm_compress."""
     llm_compress_provider_id: str = ""
     """The provider ID for the LLM used in context compression."""
-    max_context_length: int = -1
-    """Shared history-turn cap for Core and Interaction pipelines.
-    Ordinary Core applies a 64-turn projection safety limit when this is -1.
-    Interaction-specific windows may further reduce this cap."""
     fallback_max_context_tokens: int = 128000
     """Fallback context window size when model metadata does not provide one."""
     dequeue_context_length: int = 1
@@ -239,26 +235,16 @@ class MainAgentBuildConfig:
         if not isinstance(proactive_cfg, Mapping):
             proactive_cfg = {}
         try:
-            max_context_length = int(
-                settings.get("max_context_length", self.max_context_length)
-            )
-        except (TypeError, ValueError):
-            max_context_length = self.max_context_length
-        try:
-            dequeue_context_length = min(
-                max(
-                    1,
-                    int(
-                        settings.get(
-                            "dequeue_context_length", self.dequeue_context_length
-                        )
-                    ),
+            dequeue_context_length = max(
+                1,
+                int(
+                    settings.get(
+                        "dequeue_context_length", self.dequeue_context_length
+                    )
                 ),
-                max_context_length - 1,
             )
         except (TypeError, ValueError):
             dequeue_context_length = self.dequeue_context_length
-        dequeue_context_length = max(1, dequeue_context_length)
         subagent_orchestrator = runtime_config.get(
             "subagent_orchestrator", self.subagent_orchestrator
         )
@@ -298,7 +284,6 @@ class MainAgentBuildConfig:
             llm_compress_provider_id=str(
                 settings.get("llm_compress_provider_id", self.llm_compress_provider_id)
             ),
-            max_context_length=max_context_length,
             dequeue_context_length=dequeue_context_length,
             fallback_max_context_tokens=settings.get(
                 "fallback_max_context_tokens", self.fallback_max_context_tokens

@@ -408,6 +408,56 @@ class ProviderAnthropic(Provider):
                 break
         return blocks
 
+    def _mark_history_cache_boundary(self, messages: list[dict]) -> None:
+        provider_config = getattr(self, "provider_config", {})
+        if not isinstance(provider_config, dict):
+            return
+        if (
+            str(provider_config.get("type", "") or "").strip()
+            != "anthropic_chat_completion"
+            and not provider_config.get("anthropic_prompt_cache", False)
+        ):
+            return
+
+        first_dynamic_index = next(
+            (
+                index
+                for index, message in enumerate(messages)
+                if isinstance(message, dict)
+                and (message.get("_no_save") or message.get("_prompt_transient"))
+                and not message.get("_prompt_cacheable")
+            ),
+            None,
+        )
+        if first_dynamic_index is None:
+            if (
+                not messages
+                or not isinstance(messages[-1], dict)
+                or messages[-1].get("role") != "user"
+            ):
+                return
+            boundary_index = len(messages) - 2
+        else:
+            boundary_index = first_dynamic_index - 1
+
+        if boundary_index < 0:
+            return
+        boundary_message = messages[boundary_index]
+        if not isinstance(boundary_message, dict) or boundary_message.get("role") == "system":
+            return
+        content = boundary_message.get("content")
+        if isinstance(content, str):
+            if not content.strip():
+                return
+            content = [{"type": "text", "text": content}]
+            boundary_message["content"] = content
+        if not isinstance(content, list):
+            return
+        for block in reversed(content):
+            if isinstance(block, dict) and block.get("type") == "text":
+                block.setdefault("cache_control", {"type": "ephemeral"})
+                break
+
     @staticmethod
     def _merge_consecutive_anthropic_messages(messages: list[Any]) -> list[Any]:
         merged: list[Any] = []
@@ -550,6 +600,46 @@ class ProviderAnthropic(Provider):
             output=usage.output_tokens or 0,
         )
 
+    def _log_prompt_cache_usage(
+        self,
+        usage: Usage | MessageDeltaUsage | None,
+        *,
+        mode: str,
+    ) -> None:
+        def value(name: str) -> int | None:
+            raw = getattr(usage, name, None) if usage is not None else None
+            return raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+
+        input_tokens = value("input_tokens")
+        cache_read_tokens = value("cache_read_input_tokens")
+        cache_write_tokens = value("cache_creation_input_tokens")
+        fields_reported = cache_read_tokens is not None or cache_write_tokens is not None
+        total_input = (
+            input_tokens + (cache_read_tokens or 0) + (cache_write_tokens or 0)
+            if input_tokens is not None
+            else None
+        )
+        hit_rate = (
+            f"{cache_read_tokens / total_input * 100:.1f}%"
+            if fields_reported
+            and total_input
+            and cache_read_tokens is not None
+            else "unavailable"
+        )
+        logger.info(
+            "DIAG prompt.cache provider_type=%s model=%s mode=%s "
+            "total_input_tokens=%s cache_read_tokens=%s cache_write_tokens=%s "
+            "hit_rate=%s usage_source=%s",
+            str(self.provider_config.get("type", "anthropic")),
+            self.get_model(),
+            mode,
+            total_input if total_input is not None else "unavailable",
+            cache_read_tokens if cache_read_tokens is not None else "unavailable",
+            cache_write_tokens if cache_write_tokens is not None else "unavailable",
+            hit_rate,
+            "anthropic_usage" if fields_reported else "unavailable",
+        )
+
     def _update_usage(self, token_usage: TokenUsage, usage: MessageDeltaUsage) -> None:
         if usage.input_tokens is not None:
             token_usage.input_other = usage.input_tokens + (
@@ -685,6 +775,7 @@ class ProviderAnthropic(Provider):
 
         llm_response.id = completion.id
         llm_response.usage = self._extract_usage(completion.usage)
+        self._log_prompt_cache_usage(completion.usage, mode="non_stream")
 
         # Handle cases where completion only contains ThinkingBlock (e.g., MiniMax max_tokens)
         # When stop_reason='max_tokens', the model may return only thinking content
@@ -736,6 +827,7 @@ class ProviderAnthropic(Provider):
         final_tool_calls = []
         id = None
         usage = TokenUsage()
+        raw_usage = None
         extra_body = self._prepare_custom_extra_body(payloads)
         reasoning_content = ""
         reasoning_signature = ""
@@ -757,6 +849,7 @@ class ProviderAnthropic(Provider):
                 if event.type == "message_start":
                     # the usage contains input token usage
                     id = event.message.id
+                    raw_usage = event.message.usage
                     usage = self._extract_usage(event.message.usage)
                 if event.type == "content_block_start":
                     content_blocks[event.index] = event.content_block.model_dump(
@@ -876,6 +969,7 @@ class ProviderAnthropic(Provider):
                     if event.usage:
                         self._update_usage(usage, event.usage)
 
+        self._log_prompt_cache_usage(raw_usage, mode="stream")
         # 返回最终的完整结果
         final_response = LLMResponse(
             role="assistant",
@@ -941,9 +1035,14 @@ class ProviderAnthropic(Provider):
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
 
+        self._mark_history_cache_boundary(context_query)
         for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
+            for internal_key in (
+                "_no_save",
+                "_prompt_transient",
+                "_prompt_cacheable",
+            ):
+                part.pop(internal_key, None)
 
         # tool calls result
         if tool_calls_result:
@@ -1021,9 +1120,14 @@ class ProviderAnthropic(Provider):
         if system_prompt:
             context_query.insert(0, {"role": "system", "content": system_prompt})
 
+        self._mark_history_cache_boundary(context_query)
         for part in context_query:
-            if "_no_save" in part:
-                del part["_no_save"]
+            for internal_key in (
+                "_no_save",
+                "_prompt_transient",
+                "_prompt_cacheable",
+            ):
+                part.pop(internal_key, None)
 
         # tool calls result
         if tool_calls_result:

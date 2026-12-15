@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
@@ -27,9 +26,7 @@ class PromptTargetBudget:
     memory_max_estimated_tokens: int = 10000
 
 
-CORE_HISTORY_HARD_TURN_LIMIT = 64
-PERSONA_RECENT_HISTORY_TURNS = 100
-PERSONA_RECENT_TOKEN_SHARE = 0.75
+DEFAULT_PROMPT_HISTORY_ROUNDS = 100
 _TARGET_MEMORY_TOKEN_LIMITS = {
     "core_router": 0,
     "personal_policy": 4000,
@@ -52,37 +49,50 @@ def resolve_target_budget(
     if target not in _TARGET_MEMORY_TOKEN_LIMITS:
         raise ValueError(f"unsupported prompt target budget: {target}")
 
+    settings = getattr(config, "provider_settings", {})
+    settings = settings if isinstance(settings, dict) else {}
+    round_setting = {
+        "persona": "prompt_history_exact_recent_rounds",
+        "core": "prompt_history_exact_recent_rounds",
+        "personal_policy": "prompt_history_policy_rounds",
+        "core_router": "prompt_history_router_rounds",
+    }[target]
+    configured_rounds = settings.get(round_setting)
+    if not isinstance(configured_rounds, int) or isinstance(configured_rounds, bool):
+        configured_rounds = DEFAULT_PROMPT_HISTORY_ROUNDS
     if history_turns is not None:
         selected_history_turns = max(0, int(history_turns))
         history_limit_reason = history_limit_reason or "render_profile_history_limit"
-    elif target == "personal_policy":
-        selected_history_turns = 6
-        history_limit_reason = "personal_policy_history_limit"
-    elif target == "core_router":
-        selected_history_turns = 4
-        history_limit_reason = "core_router_disambiguation_window"
-    elif target == "persona":
-        selected_history_turns = 300
-        history_limit_reason = "persona_history_candidate_limit"
     else:
-        configured_limit = getattr(config, "max_context_length", -1)
-        if isinstance(configured_limit, int) and configured_limit >= 0:
-            selected_history_turns = configured_limit
-            history_limit_reason = "configured_core_history_limit"
-        else:
-            selected_history_turns = CORE_HISTORY_HARD_TURN_LIMIT
-            history_limit_reason = "core_history_hard_fallback"
+        selected_history_turns = max(0, configured_rounds)
+        history_limit_reason = f"configured_{round_setting}"
 
     compact_target = target in {"personal_policy", "core_router"}
-    history_token_limit = {
+    default_history_tokens_setting = {
+        "personal_policy": "prompt_history_policy_tokens",
+        "core_router": "prompt_history_router_tokens",
+        "persona": "prompt_history_default_tokens",
+        "core": "prompt_history_default_tokens",
+    }[target]
+    default_history_tokens = {
         "personal_policy": 3000,
         "core_router": 1200,
-        "persona": 16000,
-        "core": 16000,
+        "persona": 100000,
+        "core": 100000,
     }[target]
+    configured_history_tokens = settings.get(default_history_tokens_setting)
+    history_token_limit = (
+        configured_history_tokens
+        if isinstance(configured_history_tokens, int)
+        and not isinstance(configured_history_tokens, bool)
+        and configured_history_tokens >= 0
+        else default_history_tokens
+    )
     if history_max_estimated_tokens is not None:
         history_token_limit = max(0, int(history_max_estimated_tokens))
-    history_max_message_chars = 1200 if compact_target else 1800
+    history_max_message_chars = (
+        1200 if compact_target else 1_000_000
+    )
     if target == "core_router":
         history_max_message_chars = 600
 
@@ -116,7 +126,6 @@ def apply_target_budget(
     projected: ContextPack,
     target: str,
     budget: PromptTargetBudget,
-    stable_history_prefix_turns: int = 0,
 ) -> None:
     """Apply one budget and attach diagnostics to the isolated projection."""
     history = projected.get_slot("conversation.history")
@@ -125,8 +134,6 @@ def apply_target_budget(
             history,
             budget,
             target=target,
-            relevance_terms=_extract_persona_relevance_terms(source_slots),
-            stable_history_prefix_turns=stable_history_prefix_turns,
         )
 
     group_recent = projected.get_slot("conversation.group_recent")
@@ -143,8 +150,6 @@ def _project_history(
     budget: PromptTargetBudget,
     *,
     target: str,
-    relevance_terms: set[str],
-    stable_history_prefix_turns: int = 0,
 ) -> None:
     if not isinstance(slot.value, dict):
         return
@@ -181,24 +186,8 @@ def _project_history(
             message.pop("reasoning_content", None)
             message.pop("thinking", None)
 
-    if target == "persona":
-        selected_turns, anchor_turns, projection_meta = _select_persona_history_turns(
-            candidate_turns,
-            budget=budget,
-            relevance_terms=relevance_terms,
-            stable_history_prefix_turns=stable_history_prefix_turns,
-        )
-        slot.meta["persona_history_projection"] = projection_meta
-        if projection_meta["anchor_turn_count"]:
-            reasons.append("persona_relevance_anchors")
-        if projection_meta["recent_turn_count"] < min(
-            PERSONA_RECENT_HISTORY_TURNS,
-            len(candidate_turns),
-        ):
-            reasons.append("persona_recent_token_budget")
-    else:
-        selected_turns = candidate_turns
-        anchor_turns = []
+    selected_turns = candidate_turns
+    anchor_turns: list[object] = []
 
     while (
         len(selected_turns) > 1
@@ -220,158 +209,6 @@ def _project_history(
     slot.meta["target_truncated"] = bool(reasons)
     slot.meta["turn_count"] = len(selected_turns)
     slot.meta["budget_truncation_reasons"] = list(dict.fromkeys(reasons))
-
-
-def _select_persona_history_turns(
-    turns: list[object],
-    *,
-    budget: PromptTargetBudget,
-    relevance_terms: set[str],
-    stable_history_prefix_turns: int = 0,
-) -> tuple[list[object], list[object], dict[str, int]]:
-    """Keep a recent dialogue run, then add a few relevant older anchors."""
-
-    normalized_turns = [turn for turn in turns if isinstance(turn, dict)]
-    if not normalized_turns:
-        return [], [], {
-            "candidate_turn_count": len(turns),
-            "recent_turn_count": 0,
-            "anchor_turn_count": 0,
-            "retained_turn_count": 0,
-            "estimated_tokens": 0,
-        }
-
-    recent_start = max(0, len(normalized_turns) - PERSONA_RECENT_HISTORY_TURNS)
-    recent_budget = max(
-        1,
-        math.floor(budget.history_max_estimated_tokens * PERSONA_RECENT_TOKEN_SHARE),
-    )
-    selected_indexes: set[int] = set(range(recent_start, len(normalized_turns)))
-    used_tokens = _estimate_value_tokens(
-        [normalized_turns[index] for index in sorted(selected_indexes)]
-    )
-    # Preserve a contiguous suffix. If its oldest turns overflow the quick-path
-    # share, drop them in chronological order rather than leaving dialogue gaps.
-    while (
-        len(selected_indexes) > 1
-        and used_tokens > recent_budget
-    ):
-        oldest_index = min(selected_indexes)
-        selected_indexes.remove(oldest_index)
-        used_tokens -= _estimate_value_tokens(normalized_turns[oldest_index])
-
-    # A direct current reply without any recent dialogue still benefits from
-    # relevant old anchors. Ties prefer newer evidence but output order stays
-    # chronological below.
-    # The recent suffix may have been shortened above to honor its own budget.
-    # Its discarded prefix becomes eligible as an older relevance anchor; using
-    # the original recent_start here would leave a silent history gap.
-    retained_recent_start = min(selected_indexes)
-    stable_prefix_indexes = set(
-        range(min(max(0, stable_history_prefix_turns), retained_recent_start))
-    )
-    stable_prefix_turns = [normalized_turns[index] for index in sorted(stable_prefix_indexes)]
-    if stable_prefix_turns:
-        stable_prefix_tokens = _estimate_value_tokens(stable_prefix_turns)
-        while (
-            stable_prefix_turns
-            and used_tokens + stable_prefix_tokens > budget.history_max_estimated_tokens
-        ):
-            stable_prefix_turns.pop()
-            stable_prefix_tokens = _estimate_value_tokens(stable_prefix_turns)
-
-    anchor_candidates: list[tuple[int, int, int]] = []
-    for index, turn in enumerate(normalized_turns[:retained_recent_start]):
-        if index in stable_prefix_indexes:
-            continue
-        score = _score_history_turn_relevance(turn, relevance_terms)
-        if score:
-            anchor_candidates.append((score, index, _estimate_value_tokens(turn)))
-    anchor_candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    anchor_count = len(stable_prefix_turns)
-    used_tokens += _estimate_value_tokens(stable_prefix_turns)
-    for _, index, turn_tokens in anchor_candidates:
-        if used_tokens + turn_tokens > budget.history_max_estimated_tokens:
-            continue
-        selected_indexes.add(index)
-        used_tokens += turn_tokens
-        anchor_count += 1
-
-    recent_turns = [
-        normalized_turns[index]
-        for index in sorted(selected_indexes) if index >= retained_recent_start
-    ]
-    anchor_indexes = sorted(
-        index for index in selected_indexes if index < retained_recent_start
-    )
-    anchor_turns = [*stable_prefix_turns, *(normalized_turns[index] for index in anchor_indexes)]
-    recent_count = sum(
-        index >= retained_recent_start for index in selected_indexes
-    )
-    return recent_turns, anchor_turns, {
-        "candidate_turn_count": len(normalized_turns),
-        "recent_turn_count": recent_count,
-        "anchor_turn_count": anchor_count,
-        "retained_turn_count": len(recent_turns) + len(anchor_turns),
-        "estimated_tokens": _estimate_value_tokens(recent_turns)
-        + _estimate_value_tokens(anchor_turns),
-    }
-
-
-def _extract_persona_relevance_terms(
-    source_slots: dict[str, ContextSlot],
-) -> set[str]:
-    chunks: list[str] = []
-    for slot_name in (
-        "input.text",
-        "input.quoted_text",
-        "memory.topic_state",
-        "memory.short_term",
-    ):
-        slot = source_slots.get(slot_name)
-        if slot is None:
-            continue
-        chunks.append(_serialize_for_relevance(slot.value))
-    return _extract_relevance_terms("\n".join(chunks))
-
-
-def _score_history_turn_relevance(turn: object, terms: set[str]) -> int:
-    if not terms or not isinstance(turn, dict):
-        return 0
-    message_text = "\n".join(
-        _serialize_for_relevance(turn.get(key))
-        for key in ("user_message", "assistant_message")
-    )
-    return len(terms & _extract_relevance_terms(message_text))
-
-
-def _serialize_for_relevance(value: object) -> str:
-    if isinstance(value, str):
-        return value
-    try:
-        return json.dumps(value, ensure_ascii=False, default=str)
-    except (TypeError, ValueError):
-        return str(value or "")
-
-
-def _extract_relevance_terms(value: str) -> set[str]:
-    if not isinstance(value, str) or not value.strip():
-        return set()
-    terms: set[str] = set()
-    ignored_terms = {
-        "什么", "这个", "那个", "可以", "我们", "你们", "然后", "还是",
-        "一下", "现在", "就是", "一个", "没有", "需要", "进行", "用户",
-        "助手", "回答", "回复", "问题", "内容", "消息", "本次", "当前",
-        "已经",
-    }
-    for token in re.findall(r"[a-zA-Z0-9_]{2,}|[\u4e00-\u9fff]{2,}", value.lower()):
-        if token in ignored_terms:
-            continue
-        if len(token) <= 12:
-            terms.add(token)
-        if all("\u4e00" <= char <= "\u9fff" for char in token):
-            terms.update(token[index : index + 2] for index in range(len(token) - 1))
-    return terms
 
 
 def _project_group_recent(
@@ -508,7 +345,6 @@ def _attach_budget_diagnostics(
             extra={
                 "original_message_count": _history_message_count(source_history),
                 "retained_message_count": _history_message_count(projected_history),
-                **_persona_history_projection_diagnostics(projected_history),
             },
         ),
         "execution_ledger": _budget_report(
@@ -591,21 +427,6 @@ def _history_turn_count(slot: ContextSlot | None) -> int:
     return (len(turns) if isinstance(turns, list) else 0) + (
         len(anchors) if isinstance(anchors, list) else 0
     )
-
-
-def _persona_history_projection_diagnostics(
-    slot: ContextSlot | None,
-) -> dict[str, int]:
-    if slot is None or not isinstance(slot.meta, dict):
-        return {}
-    projection = slot.meta.get("persona_history_projection")
-    if not isinstance(projection, dict):
-        return {}
-    return {
-        f"persona_{key}": value
-        for key, value in projection.items()
-        if isinstance(value, int) and not isinstance(value, bool)
-    }
 
 
 def _history_message_count(slot: ContextSlot | None) -> int:
@@ -760,7 +581,7 @@ def _sanitize_context_text(
 
 
 __all__ = [
-    "CORE_HISTORY_HARD_TURN_LIMIT",
+    "DEFAULT_PROMPT_HISTORY_ROUNDS",
     "PromptTargetBudget",
     "apply_target_budget",
     "resolve_target_budget",

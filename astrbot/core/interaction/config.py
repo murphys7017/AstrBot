@@ -18,22 +18,6 @@ def _int_or_default(value: Any, default: int) -> int:
         return default
 
 
-def resolve_context_history_cap(config: Any) -> int | None:
-    """Return the shared history-turn cap configured for this profile."""
-    provider_settings = config.get("provider_settings", {})
-    if not isinstance(provider_settings, Mapping):
-        return None
-    value = _int_or_default(provider_settings.get("max_context_length", -1), -1)
-    return value if value >= 0 else None
-
-
-def cap_context_history_window(window: int, cap: int | None) -> int:
-    """Apply the shared cap without changing a module's smaller local window."""
-    if cap is None:
-        return window
-    return min(window, cap)
-
-
 def _persona_plugin_context_mode(value: Any) -> str:
     normalized = str(value or "wait_complete").strip().lower()
     if normalized in {"best_effort", "wait_complete"}:
@@ -58,7 +42,9 @@ def is_middleware_enabled(config: Any) -> bool:
 
 def load_interaction_agent_config(config: Any) -> InteractionAgentConfig:
     interaction_config = config.get("interaction_middleware", {})
-    context_history_cap = resolve_context_history_cap(config)
+    provider_settings = config.get("provider_settings", {})
+    if not isinstance(provider_settings, Mapping):
+        provider_settings = {}
     continuation_seconds = max(
         0.0,
         _float_or_default(
@@ -97,28 +83,28 @@ def load_interaction_agent_config(config: Any) -> InteractionAgentConfig:
     persona_history_window_size = max(
         1,
         _int_or_default(
-            interaction_config.get("persona_history_window_size", 300),
-            300,
+            provider_settings.get("prompt_history_exact_recent_rounds", 100),
+            100,
         ),
     )
     router_history_window_size = max(
         0,
         _int_or_default(
-            interaction_config.get("router_history_window_size", 6),
+            provider_settings.get("prompt_history_router_rounds", 6),
             6,
         ),
     )
     personal_policy_history_window_size = max(
         0,
         _int_or_default(
-            interaction_config.get("personal_policy_history_window_size", 6),
+            provider_settings.get("prompt_history_policy_rounds", 6),
             6,
         ),
     )
     core_execution_history_window_size = max(
         0,
         _int_or_default(
-            interaction_config.get("core_execution_history_window_size", 12),
+            provider_settings.get("prompt_history_executor_rounds", 12),
             12,
         ),
     )
@@ -255,44 +241,38 @@ def load_interaction_agent_config(config: Any) -> InteractionAgentConfig:
         personal_conversation_activity_enabled=bool(
             interaction_config.get("personal_conversation_activity_enabled", False)
         ),
-        memory_window_size=cap_context_history_window(
-            memory_window_size,
-            context_history_cap,
-        ),
-        persona_history_window_size=cap_context_history_window(
-            persona_history_window_size,
-            context_history_cap,
-        ),
-        router_history_window_size=cap_context_history_window(
-            router_history_window_size,
-            context_history_cap,
-        ),
+        memory_window_size=memory_window_size,
+        persona_history_window_size=persona_history_window_size,
+        router_history_window_size=router_history_window_size,
         router_history_max_tokens=max(
             0,
             _int_or_default(
-                interaction_config.get("router_history_max_tokens", 1200),
+                provider_settings.get(
+                    "prompt_history_router_tokens",
+                    1200,
+                ),
                 1200,
             ),
         ),
-        personal_policy_history_window_size=cap_context_history_window(
-            personal_policy_history_window_size,
-            context_history_cap,
-        ),
+        personal_policy_history_window_size=personal_policy_history_window_size,
         personal_policy_history_max_tokens=max(
             0,
             _int_or_default(
-                interaction_config.get("personal_policy_history_max_tokens", 3000),
+                provider_settings.get(
+                    "prompt_history_policy_tokens",
+                    3000,
+                ),
                 3000,
             ),
         ),
-        core_execution_history_window_size=cap_context_history_window(
-            core_execution_history_window_size,
-            context_history_cap,
-        ),
+        core_execution_history_window_size=core_execution_history_window_size,
         core_execution_history_max_tokens=max(
             0,
             _int_or_default(
-                interaction_config.get("core_execution_history_max_tokens", 6000),
+                provider_settings.get(
+                    "prompt_history_executor_tokens",
+                    6000,
+                ),
                 6000,
             ),
         ),

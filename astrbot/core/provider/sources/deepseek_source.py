@@ -618,16 +618,18 @@ class ProviderDeepSeek(ProviderOpenAIOfficial):
         )
 
         logger.info(
-            "DeepSeek prompt cache usage: model=%s completion_id=%s mode=%s "
-            "prompt_tokens=%s cache_hit_tokens=%s cache_miss_tokens=%s "
-            "hit_rate=%s cache_usage_source=%s user_id_configured=%s",
+            "DIAG prompt.cache provider_type=deepseek_chat_completion model=%s "
+            "completion_id=%s mode=%s total_input_tokens=%s cache_read_tokens=%s "
+            "cache_write_tokens=%s uncached_input_tokens=%s hit_rate=%s "
+            "usage_source=%s user_id_configured=%s",
             model,
             completion_id,
             "stream" if stream else "non_stream",
-            prompt_tokens if prompt_tokens is not None else "unknown",
-            cached_tokens if cached_tokens is not None else "unknown",
-            cache_miss_tokens if cache_miss_tokens is not None else "unknown",
-            hit_rate,
+            prompt_tokens if prompt_tokens is not None else "unavailable",
+            cached_tokens if cached_tokens is not None else "unavailable",
+            "unavailable",
+            cache_miss_tokens if cache_miss_tokens is not None else "unavailable",
+            hit_rate if hit_rate != "unknown" else "unavailable",
             cache_usage_source,
             user_id_configured,
         )

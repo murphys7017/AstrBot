@@ -132,13 +132,9 @@ class InternalAgentSubStage(Stage):
         self.llm_compress_provider_id: str = settings.get(
             "llm_compress_provider_id", ""
         )
-        self.max_context_length = settings["max_context_length"]  # int
-        self.dequeue_context_length: int = min(
-            max(1, settings["dequeue_context_length"]),
-            self.max_context_length - 1,
+        self.dequeue_context_length: int = max(
+            1, int(settings.get("dequeue_context_length", 1))
         )
-        if self.dequeue_context_length <= 0:
-            self.dequeue_context_length = 1
         self.fallback_max_context_tokens: int = settings.get(
             "fallback_max_context_tokens", 128000
         )
@@ -165,7 +161,6 @@ class InternalAgentSubStage(Stage):
             llm_compress_instruction=self.llm_compress_instruction,
             llm_compress_keep_recent_ratio=self.llm_compress_keep_recent_ratio,
             llm_compress_provider_id=self.llm_compress_provider_id,
-            max_context_length=self.max_context_length,
             dequeue_context_length=self.dequeue_context_length,
             fallback_max_context_tokens=self.fallback_max_context_tokens,
             llm_safety_mode=self.llm_safety_mode,

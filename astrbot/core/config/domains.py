@@ -210,7 +210,6 @@ class BotProfileConfig:
                     "context_limit_reached_strategy": provider_settings.get(
                         "context_limit_reached_strategy"
                     ),
-                    "max_context_length": provider_settings.get("max_context_length"),
                 }
             ),
             memory_policy=_freeze_mapping(config.get("memory", {})),

@@ -11,9 +11,15 @@ from astrbot.core.provider.modalities import (
 )
 from astrbot.core.star.context import Context
 
-from .config import cap_context_history_window, resolve_context_history_cap
 from .turn_state import get_interaction_turn_runtime_config
 from .types import InteractionPromptBuildConfig
+
+
+def _int_or_default(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def build_interaction_prompt_build_config(
@@ -53,11 +59,15 @@ def build_interaction_prompt_build_config(
     interaction_settings = (
         interaction_settings if isinstance(interaction_settings, Mapping) else {}
     )
-    context_history_cap = resolve_context_history_cap(cfg)
 
-    def nonnegative_int(name: str, default: int) -> int:
+    def nonnegative_int(
+        name: str,
+        default: int,
+        *,
+        source: Mapping[str, Any] = interaction_settings,
+    ) -> int:
         try:
-            return max(0, int(interaction_settings.get(name, default) or default))
+            return max(0, int(source.get(name, default) or default))
         except (TypeError, ValueError):
             return default
 
@@ -72,24 +82,43 @@ def build_interaction_prompt_build_config(
         ),
         contributor_timeout=max(0.1, contributor_timeout),
         plugin_enrichment_timeout=max(0.1, plugin_enrichment_timeout),
-        router_history_window_size=cap_context_history_window(
-            nonnegative_int("router_history_window_size", 6),
-            context_history_cap,
+        router_history_window_size=max(
+            0,
+            _int_or_default(
+                provider_settings.get("prompt_history_router_rounds", 6),
+                6,
+            ),
         ),
-        router_history_max_tokens=nonnegative_int("router_history_max_tokens", 1200),
-        personal_policy_history_window_size=cap_context_history_window(
-            nonnegative_int("personal_policy_history_window_size", 6),
-            context_history_cap,
+        router_history_max_tokens=max(
+            0,
+            _int_or_default(
+                provider_settings.get("prompt_history_router_tokens", 1200),
+                1200,
+            ),
+        ),
+        personal_policy_history_window_size=max(
+            0,
+            _int_or_default(
+                provider_settings.get("prompt_history_policy_rounds", 6),
+                6,
+            ),
         ),
         personal_policy_history_max_tokens=nonnegative_int(
-            "personal_policy_history_max_tokens", 3000
+            "prompt_history_policy_tokens",
+            3000,
+            source=provider_settings,
         ),
-        core_execution_history_window_size=cap_context_history_window(
-            nonnegative_int("core_execution_history_window_size", 12),
-            context_history_cap,
+        core_execution_history_window_size=max(
+            0,
+            _int_or_default(
+                provider_settings.get("prompt_history_executor_rounds", 12),
+                12,
+            ),
         ),
         core_execution_history_max_tokens=nonnegative_int(
-            "core_execution_history_max_tokens", 6000
+            "prompt_history_executor_tokens",
+            6000,
+            source=provider_settings,
         ),
         core_execution_ledger_record_limit=nonnegative_int(
             "core_execution_ledger_record_limit", 4
@@ -106,15 +135,23 @@ def build_model_context_messages(
     provider: object | None = None,
 ) -> list[dict[str, Any]]:
     contexts: list[dict[str, Any]] = []
+    provider_config = getattr(provider, "provider_config", None)
+    provider_config = provider_config if isinstance(provider_config, dict) else {}
+    keep_prompt_boundaries = (
+        str(provider_config.get("type", "") or "").strip()
+        == "anthropic_chat_completion"
+        or bool(provider_config.get("anthropic_prompt_cache", False))
+    )
     for message in rendered_messages:
         if not isinstance(message, dict):
             continue
         context_message = deepcopy(message)
-        context_message.pop("_no_save", None)
-        context_message.pop("_prompt_transient", None)
+        if not keep_prompt_boundaries:
+            context_message.pop("_no_save", None)
+            context_message.pop("_prompt_transient", None)
+            context_message.pop("_prompt_cacheable", None)
         contexts.append(context_message)
-    provider_config = getattr(provider, "provider_config", None)
-    modalities = provider_config.get("modalities") if isinstance(provider_config, dict) else None
+    modalities = provider_config.get("modalities")
     if isinstance(modalities, list):
         contexts, stats = sanitize_contexts_by_modalities(contexts, modalities)
         log_context_sanitize_stats(stats)

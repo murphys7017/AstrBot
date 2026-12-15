@@ -165,7 +165,17 @@ DEFAULT_CONFIG = {
         ),
         "llm_compress_keep_recent_ratio": 0.15,
         "llm_compress_provider_id": "",
-        "max_context_length": -1,
+        "prompt_history_exact_recent_rounds": 100,
+        "prompt_history_default_tokens": 100000,
+        "prompt_history_checkpoint_trigger_ratio": 0.75,
+        "prompt_history_checkpoint_batch_rounds": 50,
+        "prompt_history_checkpoint_summary_tokens": 1200,
+        "prompt_history_router_rounds": 6,
+        "prompt_history_router_tokens": 1200,
+        "prompt_history_policy_rounds": 6,
+        "prompt_history_policy_tokens": 3000,
+        "prompt_history_executor_rounds": 12,
+        "prompt_history_executor_tokens": 6000,
         "dequeue_context_length": 1,
         "streaming_response": False,
         "show_tool_use_status": False,
@@ -259,13 +269,6 @@ DEFAULT_CONFIG = {
             "astrbot_plugin_livingmemory,astrbot_plugin_self_learning"
         ),
         "memory_window_size": 8,
-        "persona_history_window_size": 300,
-        "router_history_window_size": 6,
-        "router_history_max_tokens": 1200,
-        "personal_policy_history_window_size": 6,
-        "personal_policy_history_max_tokens": 3000,
-        "core_execution_history_window_size": 12,
-        "core_execution_history_max_tokens": 6000,
         "core_execution_ledger_record_limit": 4,
         "core_execution_ledger_max_tokens": 6000,
         "json_repair_provider_id": "",
@@ -3032,9 +3035,6 @@ CONFIG_METADATA_2 = {
                     "prompt_prefix": {
                         "type": "string",
                     },
-                    "max_context_length": {
-                        "type": "int",
-                    },
                     "dequeue_context_length": {
                         "type": "int",
                     },
@@ -3885,13 +3885,72 @@ CONFIG_METADATA_3 = {
                 "description": "上下文管理策略",
                 "type": "object",
                 "items": {
-                    "provider_settings.max_context_length": {
-                        "description": "统一上下文轮数上限",
+                    "provider_settings.prompt_history_exact_recent_rounds": {
+                        "description": "Persona 检查点后的逐字历史轮数",
                         "type": "int",
-                        "hint": "作为普通 Core、Persona、Core Router、Personal Policy 和主动 Core 委派的历史轮数上限；各链路的高级窗口只能进一步缩小它。-1 表示不设置统一轮数上限，但普通 Core 仍使用 64 轮安全上限；模型 token 窗口和各链路 token 上限仍会继续生效。",
+                        "hint": "主回复、OLV 和 Personal Persona 链路至少保留指定轮数逐字历史。检查点按完整批次推进，因此尾部可能额外保留不足一个批次；仍受模型窗口约束。",
                         "condition": {
                             "provider_settings.enable": True,
                         },
+                    },
+                    "provider_settings.prompt_history_default_tokens": {
+                        "description": "默认历史 token 软上限",
+                        "type": "int",
+                        "hint": "Persona 和普通 Core 共用的历史 token 软上限；模型窗口、当轮输入和输出限制仍优先约束实际请求。",
+                        "condition": {
+                            "provider_settings.enable": True,
+                        },
+                    },
+                    "provider_settings.prompt_history_checkpoint_trigger_ratio": {
+                        "description": "检查点触发比例",
+                        "type": "float",
+                        "hint": "历史 token 估算达到历史预算的此比例后，按完整批次生成检查点。默认 75%。",
+                        "condition": {
+                            "provider_settings.enable": True,
+                        },
+                    },
+                    "provider_settings.prompt_history_checkpoint_batch_rounds": {
+                        "description": "历史检查点压缩批次",
+                        "type": "int",
+                        "hint": "每次累积到完整批次后更新一次摘要，普通对话轮次不会改写已有检查点。",
+                        "condition": {
+                            "provider_settings.enable": True,
+                        },
+                    },
+                    "provider_settings.prompt_history_checkpoint_summary_tokens": {
+                        "description": "历史检查点摘要预算",
+                        "type": "int",
+                        "hint": "每次检查点更新时的摘要目标长度；复用下方配置的上下文压缩模型。",
+                        "condition": {
+                            "provider_settings.enable": True,
+                        },
+                    },
+                    "provider_settings.prompt_history_router_rounds": {
+                        "description": "Router 历史窗口覆盖",
+                        "type": "int",
+                        "hint": "Router 用于识别上下文和任务续接的历史轮数；当前消息仍必须提供新的任务授权。",
+                    },
+                    "provider_settings.prompt_history_router_tokens": {
+                        "description": "Router 历史 token 软上限",
+                        "type": "int",
+                    },
+                    "provider_settings.prompt_history_policy_rounds": {
+                        "description": "Personal Policy 历史窗口覆盖",
+                        "type": "int",
+                        "hint": "后台判断 Observation 是否值得表达时读取的历史轮数。",
+                    },
+                    "provider_settings.prompt_history_policy_tokens": {
+                        "description": "Personal Policy 历史 token 软上限",
+                        "type": "int",
+                    },
+                    "provider_settings.prompt_history_executor_rounds": {
+                        "description": "Core Executor 历史窗口覆盖",
+                        "type": "int",
+                        "hint": "主动会话委派给执行器的历史轮数。",
+                    },
+                    "provider_settings.prompt_history_executor_tokens": {
+                        "description": "Core Executor 历史 token 软上限",
+                        "type": "int",
                     },
                     "provider_settings.dequeue_context_length": {
                         "description": "普通 Core 丢弃对话轮数",
@@ -3933,10 +3992,10 @@ CONFIG_METADATA_3 = {
                         "description": "用于上下文压缩的模型提供商 ID",
                         "type": "string",
                         "_special": "select_provider",
-                        "hint": "留空时将降级为“按对话轮数截断”的策略。",
+                        "hint": "也用于按批次更新长期对话检查点。留空时不生成检查点，历史继续以原文保留并受模型窗口限制。",
                         "condition": {
-                            "provider_settings.context_limit_reached_strategy": "llm_compress",
                             "agent_runner.mode": "local",
+                            "provider_settings.enable": True,
                         },
                     },
                     "provider_settings.fallback_max_context_tokens": {
@@ -4616,52 +4675,13 @@ CONFIG_METADATA_3 = {
             "context": {
                 "description": "上下文链路高级配置",
                 "type": "object",
-                "hint": "统一上下文轮数上限请在“上下文管理策略”中设置。这里的专用窗口只会进一步缩小统一上限；各链路 token 上限和 Core 执行记录上限仍独立生效。",
+                "hint": "历史窗口与检查点策略统一在“上下文管理策略”中设置。此处仅保留记忆窗口及 Core 执行记录预算。",
                 "items": {
                     "interaction_middleware.memory_window_size": {
                         "description": "记忆窗口轮数",
                         "type": "int",
                         "collapsed": True,
                         "hint": "构建 Interaction 只读上下文时保留的近期对话回合数。",
-                    },
-                    "interaction_middleware.persona_history_window_size": {
-                        "description": "Persona 历史窗口轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "Persona 历史候选池上限。系统优先保留近期连续上下文，再从较早记录中选择少量与当前输入和 Memory 相关的锚点，并按 token 预算动态裁剪；不影响 Memory 或 Core。",
-                    },
-                    "interaction_middleware.router_history_window_size": {
-                        "description": "Core Router 历史窗口轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "Core Router 读取的最近对话回合数。历史只用于理解当前消息和已有任务续接，当前消息仍必须提供新的任务授权。",
-                    },
-                    "interaction_middleware.router_history_max_tokens": {
-                        "description": "Core Router 历史 token 上限",
-                        "type": "int",
-                        "collapsed": True,
-                    },
-                    "interaction_middleware.personal_policy_history_window_size": {
-                        "description": "Personal Policy 历史窗口轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "后台 Personal Policy 判断 Observation 是否值得表达时读取的最近对话回合数。",
-                    },
-                    "interaction_middleware.personal_policy_history_max_tokens": {
-                        "description": "Personal Policy 历史 token 上限",
-                        "type": "int",
-                        "collapsed": True,
-                    },
-                    "interaction_middleware.core_execution_history_window_size": {
-                        "description": "Core 委派历史窗口轮数",
-                        "type": "int",
-                        "collapsed": True,
-                        "hint": "主动会话委派给 Core 执行器的最近对话回合数，不能超过上下文管理策略中的统一上限。",
-                    },
-                    "interaction_middleware.core_execution_history_max_tokens": {
-                        "description": "Core 委派历史 token 上限",
-                        "type": "int",
-                        "collapsed": True,
                     },
                     "interaction_middleware.core_execution_ledger_record_limit": {
                         "description": "Core 执行记录条数",

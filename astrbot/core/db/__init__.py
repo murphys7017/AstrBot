@@ -25,6 +25,7 @@ from astrbot.core.db.po import (
     PlatformSession,
     PlatformStat,
     Preference,
+    PromptHistoryCheckpoint,
     ProviderStat,
     SessionProjectRelation,
     UmoAlias,
@@ -210,6 +211,27 @@ class BaseDatabase(abc.ABC):
         token_usage: int | None = None,
     ) -> None:
         """Update a conversation's history."""
+        ...
+
+    @abc.abstractmethod
+    async def get_prompt_history_checkpoint(
+        self, conversation_id: str
+    ) -> PromptHistoryCheckpoint | None:
+        """Fetch the stable prompt-history checkpoint for one conversation."""
+        ...
+
+    @abc.abstractmethod
+    async def upsert_prompt_history_checkpoint(
+        self,
+        *,
+        conversation_id: str,
+        summary: str,
+        covered_turn_count: int,
+        covered_prefix_digest: str,
+        expected_epoch: int,
+        history_epoch: int,
+    ) -> PromptHistoryCheckpoint | None:
+        """Replace a checkpoint only if its epoch still matches."""
         ...
 
     @abc.abstractmethod

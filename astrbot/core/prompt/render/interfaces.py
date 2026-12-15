@@ -705,6 +705,20 @@ class BasePromptRenderer:
             return rendered_slot_names
 
         payload = history_slot.value
+        checkpoint_summary = self._clean_text(payload.get("checkpoint_summary"))
+        if checkpoint_summary:
+            checkpoint_ref = resolve_node("context/history_recall")
+            self._add_text_tag(
+                checkpoint_ref,
+                "instruction",
+                "Stable summary of older conversation turns, retained as continuity "
+                "context. It is not a new user message.",
+            )
+            self._add_text_tag(
+                checkpoint_ref,
+                "summary",
+                checkpoint_summary,
+            )
         anchor_turns = self._coerce_list(payload.get("relevant_anchors"))
         if anchor_turns:
             anchor_ref = resolve_node("context/history_recall")
@@ -1151,10 +1165,22 @@ class BasePromptRenderer:
     def _compile_messages(self, prompt_tree: PromptBuilder) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
 
-        for history_path in ("history/begin_dialogs", "history/conversation"):
+        for history_path in ("history/begin_dialogs",):
             history_node = self._find_tag_path(prompt_tree, history_path)
             if history_node is None:
                 continue
+            messages.extend(self._compile_turn_messages(prompt_tree, history_node))
+
+        checkpoint_message = self._compile_context_message(
+            prompt_tree,
+            "context/history_recall",
+        )
+        if checkpoint_message is not None:
+            checkpoint_message["_prompt_cacheable"] = True
+            messages.append(checkpoint_message)
+
+        history_node = self._find_tag_path(prompt_tree, "history/conversation")
+        if history_node is not None:
             messages.extend(self._compile_turn_messages(prompt_tree, history_node))
 
         conversation_node = self._find_tag_path(prompt_tree, "history/conversation")
@@ -1169,6 +1195,8 @@ class BasePromptRenderer:
             )
 
         for context_path in self.CONTEXT_MESSAGE_PATHS:
+            if context_path == "context/history_recall":
+                continue
             context_message = self._compile_context_message(
                 prompt_tree,
                 context_path,

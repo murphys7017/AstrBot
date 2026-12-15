@@ -1,3 +1,28 @@
+self_prompt_cache_optimization_20261215:
+  date: '2026-12-16'
+  class: feature
+  risk: high
+  status: reviewed_pending_commit_and_live_provider_acceptance
+  scope: >-
+    Make prompt history append-stable with persistent conversation checkpoints triggered at a configurable token-budget ratio,
+    remove Persona relevance reordering and rolling recent-token truncation,
+    route Router, Personal Policy and Core Executor history budgets through the
+    shared context-management settings, enforce checkpoint summary output
+    budgets at the provider boundary, and add redacted prompt/cache diagnostics
+    for OpenAI-compatible, DeepSeek and Anthropic-compatible providers.
+  validation: >-
+    Ruff, Python compileall and git diff --check pass after the latest review. The checkpoint threshold and segment-level fingerprints were added; max_context_length history-cap wiring was removed. An earlier focused
+    prompt and interaction test run completed with 86 passed and 15 failures;
+    the failures are assertions for the intentionally removed old 16,000-token
+    Persona budget and relevance-anchor behavior. No live Provider, OLV or
+    server-side cache acceptance was run.
+  limitations: >-
+    The 90 percent cache-hit target remains an online measurement target, not a
+    code guarantee. Restart AstrBot and collect separate same-model, same-phase
+    usage samples for DeepSeek, MiniMax/Anthropic-compatible and native
+    Anthropic requests before declaring success. Untracked debug.log is user
+    data and remains outside the change.
+
 self_learning_mysql_aiomysql_ping_20261123:
   date: '2026-11-23'
   class: bugfix

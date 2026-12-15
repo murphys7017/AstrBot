@@ -233,7 +233,7 @@ class InteractionAgentConfig:
     personal_runtime_conversation_continuation_seconds: float = 120.0
     personal_conversation_activity_enabled: bool = False
     memory_window_size: int = 8
-    persona_history_window_size: int = 300
+    persona_history_window_size: int = 100
     router_history_window_size: int = 6
     router_history_max_tokens: int = 1200
     personal_policy_history_window_size: int = 6

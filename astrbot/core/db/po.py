@@ -126,6 +126,18 @@ class ConversationV2(TimestampMixin, SQLModel, table=True):
     )
 
 
+class PromptHistoryCheckpoint(TimestampMixin, SQLModel, table=True):
+    """Stable summary boundary for model-facing conversation history."""
+
+    __tablename__ = "prompt_history_checkpoints"
+
+    conversation_id: str = Field(primary_key=True, max_length=36)
+    summary: str = Field(sa_type=Text, nullable=False)
+    covered_turn_count: int = Field(default=0, nullable=False)
+    covered_prefix_digest: str = Field(max_length=64, nullable=False)
+    history_epoch: int = Field(default=1, nullable=False)
+
+
 class PersonaFolder(TimestampMixin, SQLModel, table=True):
     """Persona 文件夹，支持递归层级结构。
 
