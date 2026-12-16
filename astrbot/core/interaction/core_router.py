@@ -13,6 +13,7 @@ from astrbot.core.prompt.render import (
 )
 from astrbot.core.prompt.structured_json import extract_json_object
 from astrbot.core.provider import Provider
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.star.context import Context
 
 from .context_builder import (
@@ -178,6 +179,14 @@ class CoreRouterAgent:
                     temperature=interaction_config.router_temperature,
                     output_contract=contract,
                     compiled_output_contract=compiled,
+                )
+                log_prompt_cache_cohort(
+                    provider,
+                    response,
+                    origin="interaction.core_router",
+                    target=PromptTarget.CORE_ROUTER.value,
+                    phase="interaction_core_router",
+                    stream=False,
                 )
         except TurnDeadlineExceeded:
             raise

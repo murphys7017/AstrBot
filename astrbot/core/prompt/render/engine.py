@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hmac
 import json
-import secrets
-import threading
+import math
 from collections.abc import Sequence
 from copy import deepcopy
 from html import escape
@@ -58,9 +56,6 @@ _PROMPT_RENDERER_FAMILIES = {
 }
 _PLUGIN_TRANSIENT_PROMPT_TARGETS = frozenset({"persona", "core"})
 _TRANSIENT_PROMPT_MESSAGE_WARN_SECONDS = 0.05
-_PROMPT_CACHE_FINGERPRINT_KEY = secrets.token_bytes(32)
-_PROMPT_CACHE_LAST_FINGERPRINTS: dict[str, dict[str, str]] = {}
-_PROMPT_CACHE_FINGERPRINT_LOCK = threading.Lock()
 
 
 class PromptRenderEngine:
@@ -178,24 +173,29 @@ class PromptRenderEngine:
             layout=self.default_layout,
         )
         result.metadata["prompt_target"] = resolved_target.value
+        with measure_prompt_stage(timings, "transient_prompt_messages"):
+            self._inject_transient_prompt_messages(
+                result,
+                event=event,
+                plugin_context=plugin_context,
+                target=resolved_target.value,
+                context_view=view_spec.name.value if view_spec is not None else None,
+                provider_request=provider_request,
+            )
+        if prompt_trace_enabled():
+            with measure_prompt_stage(timings, "prompt_cache_diagnostics"):
+                shape = self._build_prompt_cache_shape(
+                    result,
+                    selected_pack,
+                )
+                result.metadata["prompt_cache_shape"] = shape
+                self._log_prompt_cache_shape(
+                    shape,
+                    result=result,
+                    selected_pack=selected_pack,
+                    provider_request=provider_request,
+                )
         result.metadata["render_timings"] = timings
-        fingerprint = self._build_prompt_cache_fingerprint(result, selected_pack)
-        result.metadata["prompt_cache_fingerprint"] = fingerprint
-        self._log_prompt_cache_shape(
-            fingerprint,
-            result=result,
-            selected_pack=selected_pack,
-            event=event,
-            provider_request=provider_request,
-        )
-        self._inject_transient_prompt_messages(
-            result,
-            event=event,
-            plugin_context=plugin_context,
-            target=resolved_target.value,
-            context_view=view_spec.name.value if view_spec is not None else None,
-            provider_request=provider_request,
-        )
         record_prompt_timings(event, f"render:{resolved_target.value}", timings)
         self._log_render_result(
             result,
@@ -448,15 +448,17 @@ class PromptRenderEngine:
         if public_context(event, plugin_context):
             legacy_prompt_mutations = ()
         scratch = RenderResult()
-        self._inject_transient_prompt_messages(
-            scratch,
-            event=event,
-            plugin_context=plugin_context,
-            target=target,
-            context_view=context_view,
-            provider_request=provider_request,
-            legacy_prompt_mutations=legacy_prompt_mutations,
-        )
+        refresh_timings = []
+        with measure_prompt_stage(refresh_timings, "transient_prompt_message_refresh"):
+            self._inject_transient_prompt_messages(
+                scratch,
+                event=event,
+                plugin_context=plugin_context,
+                target=target,
+                context_view=context_view,
+                provider_request=provider_request,
+                legacy_prompt_mutations=legacy_prompt_mutations,
+            )
         system_prompt_updated = self._refresh_legacy_system_prompt(
             provider_request,
             base_system_prompt=base_system_prompt,
@@ -637,6 +639,11 @@ class PromptRenderEngine:
             retained_messages.extend(fresh_models_before_user)
             retained_messages.extend(fresh_models_after_user)
         run_context_messages[:] = retained_messages
+        record_prompt_timings(
+            event,
+            f"transient_refresh:{target}",
+            refresh_timings,
+        )
 
     @staticmethod
     def _refresh_legacy_extra_user_content_parts(
@@ -1044,88 +1051,112 @@ class PromptRenderEngine:
             return len(str(value or ""))
 
     @staticmethod
-    def _build_prompt_cache_fingerprint(
+    def _build_prompt_cache_shape(
         result: RenderResult,
         selected_pack: ContextPack,
     ) -> dict[str, object]:
-        """Expose redacted segment sizes and digests for adjacent-request comparison."""
-        def digest(value: object) -> str:
+        """Expose inexpensive, content-free prompt size metrics for one request."""
+
+        def text_metrics(value: object) -> tuple[int, int]:
+            if isinstance(value, str):
+                chinese = sum("\u4e00" <= char <= "\u9fff" for char in value)
+                other = len(value) - chinese
+                return len(value), math.ceil(chinese * 0.6 + other * 0.3)
+            if isinstance(value, dict):
+                parts = [text_metrics(item) for item in value.values()]
+            elif isinstance(value, (list, tuple)):
+                parts = [text_metrics(item) for item in value]
+            else:
+                return 0, 0
+            return (
+                sum(chars for chars, _ in parts),
+                sum(tokens for _, tokens in parts),
+            )
+
+        def serialized_chars(value: object) -> int:
             try:
-                serialized = json.dumps(
-                    value,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    default=str,
+                return len(
+                    json.dumps(
+                        value,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                        default=str,
+                    )
                 )
             except (TypeError, ValueError):
-                serialized = str(value or "")
-            return hmac.new(
-                _PROMPT_CACHE_FINGERPRINT_KEY,
-                serialized.encode("utf-8"),
-                "sha256",
-            ).hexdigest()[:16]
+                return len(str(value or ""))
 
         history_slot = selected_pack.get_slot("conversation.history")
         history_value = history_slot.value if history_slot is not None else None
         history_payload = history_value if isinstance(history_value, dict) else {}
-        checkpoint = {
-            "summary": history_payload.get("checkpoint_summary"),
-            "epoch": (history_slot.meta.get("checkpoint_epoch") if history_slot else None),
-        }
-        history = {
-            "turns": history_payload.get("turns", []),
-            "anchors": history_payload.get("relevant_anchors", []),
-        }
-        current_input_slots = {
-            name: slot.value
-            for name, slot in selected_pack.slots.items()
-            if name.startswith("input.") or name == "conversation.explicit_contexts"
-        }
-        stable_slot_names = {"system.global", "extension.system", "persona.summary"}
-        dynamic_slots = {
-            name: slot.value
-            for name, slot in selected_pack.slots.items()
-            if name not in stable_slot_names
-            and name != "conversation.history"
-            and name not in current_input_slots
-        }
-        serialized_messages = [
-            {
-                "role": message.get("role"),
-                "content": message.get("content"),
-            }
-            for message in result.messages
-            if isinstance(message, dict)
-        ]
+        history_turns = history_payload.get("turns", [])
+        anchors = history_payload.get("relevant_anchors", [])
+        history_chars, history_tokens = text_metrics((history_turns, anchors))
+        checkpoint_chars, checkpoint_tokens = text_metrics(
+            history_payload.get("checkpoint_summary", "")
+        )
 
-        def entry(value: object) -> dict[str, object]:
-            return {"chars": len(str(value or "")), "digest": digest(value)}
+        message_chars = 0
+        message_tokens = 0
+        image_count = 0
+        image_payload_chars = 0
+        transient_count = 0
+        for message in result.messages:
+            if not isinstance(message, dict):
+                continue
+            if message.get("_prompt_transient") is True:
+                transient_count += 1
+            content = message.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "image_url":
+                        image_count += 1
+                        image_url = part.get("image_url")
+                        if isinstance(image_url, dict):
+                            image_payload_chars += len(str(image_url.get("url", "")))
+                    text_chars, text_tokens = text_metrics(part.get("text", ""))
+                    message_chars += text_chars
+                    message_tokens += text_tokens
+            else:
+                text_chars, text_tokens = text_metrics(content)
+                message_chars += text_chars
+                message_tokens += text_tokens
+
+        tools = result.tool_schema or []
+        tool_count = len(tools) if isinstance(tools, list) else 0
+        tool_schema_chars = serialized_chars(tools)
+        system_chars, system_tokens = text_metrics(result.system_prompt or "")
+        request_chars, request_tokens = text_metrics(result.request_prompt or "")
 
         return {
-            "system": entry(result.system_prompt or ""),
-            "checkpoint": entry(checkpoint),
-            "history": {
-                **entry(history),
-                "turns": len(history_payload.get("turns", [])),
-                "checkpoint_epoch": checkpoint["epoch"],
-            },
-            "dynamic": entry(dynamic_slots),
-            "current_input": entry(current_input_slots),
-            "request": entry(result.request_prompt or ""),
-            "messages": {
-                **entry(serialized_messages),
-                "count": len(result.messages),
-            },
+            "system_chars": system_chars,
+            "system_estimated_tokens": system_tokens,
+            "checkpoint_chars": checkpoint_chars,
+            "checkpoint_estimated_tokens": checkpoint_tokens,
+            "history_chars": history_chars,
+            "history_estimated_tokens": history_tokens,
+            "history_turns": len(history_turns) if isinstance(history_turns, list) else 0,
+            "history_anchors": len(anchors) if isinstance(anchors, list) else 0,
+            "messages": len(result.messages),
+            "message_text_chars": message_chars,
+            "message_text_estimated_tokens": message_tokens,
+            "images": image_count,
+            "image_payload_chars": image_payload_chars,
+            "transient_messages": transient_count,
+            "tools": tool_count,
+            "tool_schema_chars": tool_schema_chars,
+            "request_chars": request_chars,
+            "request_estimated_tokens": request_tokens,
         }
 
     def _log_prompt_cache_shape(
         self,
-        fingerprint: dict[str, object],
+        shape: dict[str, object],
         *,
         result: RenderResult,
         selected_pack: ContextPack,
-        event: AstrMessageEvent | None,
         provider_request: ProviderRequest | None,
     ) -> None:
         provider = (
@@ -1136,90 +1167,24 @@ class PromptRenderEngine:
         provider_config = getattr(provider, "provider_config", {})
         if not isinstance(provider_config, dict):
             provider_config = {}
-        session_key = str(
-            getattr(provider_request, "session_id", None)
-            or getattr(event, "session_id", None)
-            or "unknown"
-        )
-        session_digest = hmac.new(
-            _PROMPT_CACHE_FINGERPRINT_KEY,
-            session_key.encode("utf-8"),
-            "sha256",
-        ).hexdigest()[:16]
-        cohort = "|".join(
-            (
-                str(provider_config.get("id", "unknown")),
-                str(provider_config.get("type", "unknown")),
-                str(getattr(provider_request, "model", None) or getattr(provider, "get_model", lambda: "")()),
-                str(result.metadata.get("prompt_target", "core")),
-                str(
-                    result.metadata.get("render_profile")
-                    or result.metadata.get("context_view")
-                    or "default"
-                ),
-                session_digest,
-            )
-        )
-        fingerprints = {
-            key: str(value.get("digest", ""))
-            for key, value in fingerprint.items()
-            if isinstance(value, dict)
-        }
-        first_changed = "first_request"
-        with _PROMPT_CACHE_FINGERPRINT_LOCK:
-            previous = _PROMPT_CACHE_LAST_FINGERPRINTS.pop(cohort, None)
-            if previous is not None:
-                first_changed = next(
-                    (
-                        key
-                        for key in (
-                        "system",
-                        "checkpoint",
-                        "history",
-                        "dynamic",
-                        "current_input",
-                        "request",
-                        "messages",
-                    )
-                        if previous.get(key) != fingerprints.get(key)
-                    ),
-                    "unchanged",
-                )
-            _PROMPT_CACHE_LAST_FINGERPRINTS[cohort] = fingerprints
-            if len(_PROMPT_CACHE_LAST_FINGERPRINTS) > 2048:
-                _PROMPT_CACHE_LAST_FINGERPRINTS.pop(
-                    next(iter(_PROMPT_CACHE_LAST_FINGERPRINTS))
-                )
         history_slot = selected_pack.get_slot("conversation.history")
         history_meta = history_slot.meta if history_slot is not None else {}
         logger.info(
             "DIAG prompt.cache.shape provider_id=%s provider_type=%s model=%s "
-            "target=%s phase=%s session_fingerprint=%s first_changed_segment=%s "
-            "history_turns=%s checkpoint_epoch=%s checkpoint_covered_turns=%s "
-            "input_modalities=%s fingerprint=%s",
+            "target=%s phase=%s history_turns=%s checkpoint_epoch=%s "
+            "checkpoint_covered_turns=%s shape=%s",
             provider_config.get("id", "unknown"),
             provider_config.get("type", "unknown"),
-            getattr(provider, "get_model", lambda: "unknown")(),
+            getattr(provider_request, "model", None)
+            or getattr(provider, "get_model", lambda: "unknown")(),
             result.metadata.get("prompt_target", "core"),
             result.metadata.get("render_profile")
             or result.metadata.get("context_view")
             or "default",
-            session_digest,
-            first_changed,
-            fingerprint.get("history", {}).get("turns", 0),
+            shape.get("history_turns", 0),
             history_meta.get("checkpoint_epoch", "unavailable"),
             history_meta.get("checkpoint_covered_turns", 0),
-            sorted(
-                {
-                    str(part.get("type"))
-                    for message in result.messages
-                    if isinstance(message, dict)
-                    and isinstance(message.get("content"), list)
-                    for part in message["content"]
-                    if isinstance(part, dict) and part.get("type")
-                }
-            ),
-            json.dumps(fingerprint, ensure_ascii=True, separators=(",", ":")),
+            json.dumps(shape, ensure_ascii=True, separators=(",", ":")),
         )
 
     def _log_render_result(

@@ -42,6 +42,7 @@ from astrbot.core.message.message_event_result import (
 from astrbot.core.persona_error_reply import (
     extract_persona_custom_error_message_from_event,
 )
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderRequest,
@@ -766,31 +767,66 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
     async def _call_provider_text_chat(self, **payload: T.Any) -> LLMResponse:
         if self.deadline is None:
-            return await self.provider.text_chat(**payload)
+            response = await self.provider.text_chat(**payload)
+        else:
+            async with self.deadline.enforce("provider_request"):
+                response = await self.provider.text_chat(**payload)
 
-        async with self.deadline.enforce("provider_request"):
-            return await self.provider.text_chat(**payload)
+        request_metadata = self.req.metadata if self.req is not None else {}
+        if not isinstance(request_metadata, dict):
+            request_metadata = {}
+        log_prompt_cache_cohort(
+            self.provider,
+            response,
+            origin=str(request_metadata.get("prompt_origin", "agent_runner")),
+            target=str(request_metadata.get("prompt_target", "unknown")),
+            phase=str(request_metadata.get("prompt_phase", "unknown")),
+            model=self.req.model if self.req is not None else None,
+            stream=False,
+        )
+        return response
 
     async def _iter_provider_text_chat_stream(
         self,
         **payload: T.Any,
     ) -> T.AsyncGenerator[LLMResponse, None]:
-        if self.deadline is None:
-            async for response in self.provider.text_chat_stream(**payload):
-                yield response
-            return
-
         stream = self.provider.text_chat_stream(**payload)
+        latest_response = None
+        completed = False
         try:
-            while True:
-                try:
-                    async with self.deadline.enforce("provider_request"):
-                        response = await anext(stream)
-                except StopAsyncIteration:
-                    return
-                yield response
+            if self.deadline is None:
+                async for response in stream:
+                    if response.usage is not None:
+                        latest_response = response
+                    yield response
+                completed = True
+            else:
+                while True:
+                    try:
+                        async with self.deadline.enforce("provider_request"):
+                            response = await anext(stream)
+                    except StopAsyncIteration:
+                        completed = True
+                        break
+                    if response.usage is not None:
+                        latest_response = response
+                    yield response
         finally:
             await self._close_executor(stream)
+            if latest_response is not None:
+                request_metadata = self.req.metadata if self.req is not None else {}
+                if not isinstance(request_metadata, dict):
+                    request_metadata = {}
+                log_prompt_cache_cohort(
+                    self.provider,
+                    latest_response,
+                    origin=str(request_metadata.get("prompt_origin", "agent_runner")),
+                    target=str(request_metadata.get("prompt_target", "unknown")),
+                    phase=str(request_metadata.get("prompt_phase", "unknown")),
+                    model=self.req.model if self.req is not None else None,
+                    stream=True,
+                    status="completed" if completed else "interrupted",
+                )
 
     async def _iter_llm_responses_with_fallback(
         self,

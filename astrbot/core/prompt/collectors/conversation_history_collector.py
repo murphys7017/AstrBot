@@ -36,9 +36,7 @@ _CURRENT_CONVERSATION_HISTORY_CACHE_EXTRA_KEY = (
     "_prompt_current_conversation_history_cache"
 )
 _PENDING_HISTORY_CHECKPOINT_TASKS: dict[tuple[int, str], asyncio.Task] = {}
-_FAILED_HISTORY_CHECKPOINT_TARGETS: dict[
-    tuple[int, str], tuple[int, str, str]
-] = {}
+_FAILED_HISTORY_CHECKPOINT_TARGETS: dict[tuple[int, str], tuple[int, str, str]] = {}
 
 
 class ConversationHistoryCollector(ContextCollectorInterface):
@@ -61,13 +59,67 @@ class ConversationHistoryCollector(ContextCollectorInterface):
         if history_payload is None:
             return []
 
-        history_payload = deepcopy(history_payload)
-        await self._apply_history_checkpoint(
-            plugin_context,
-            config,
-            history_payload,
+        source_payload = history_payload
+        cached_checkpoint_payload = self._get_cached_checkpoint_payload(
+            event,
+            provider_request,
+            source_payload,
         )
+        if cached_checkpoint_payload is not None:
+            history_payload = cached_checkpoint_payload
+        else:
+            history_payload = deepcopy(history_payload)
+            await self._apply_history_checkpoint(
+                plugin_context,
+                config,
+                history_payload,
+            )
+            self._cache_checkpoint_payload(
+                event,
+                provider_request,
+                source_payload,
+                history_payload,
+            )
         return [self._build_history_slot(provider_request, history_payload)]
+
+    @staticmethod
+    def _get_cached_checkpoint_payload(
+        event: AstrMessageEvent,
+        provider_request: ProviderRequest | None,
+        source_payload: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        cache = event.get_extra(_CURRENT_CONVERSATION_HISTORY_CACHE_EXTRA_KEY, {})
+        if not isinstance(cache, dict):
+            return None
+        if (
+            cache.get("provider_request") is not provider_request
+            or cache.get("payload") is not source_payload
+        ):
+            return None
+        checkpoint_payload = cache.get("checkpoint_payload")
+        return (
+            deepcopy(checkpoint_payload)
+            if isinstance(checkpoint_payload, dict)
+            else None
+        )
+
+    @staticmethod
+    def _cache_checkpoint_payload(
+        event: AstrMessageEvent,
+        provider_request: ProviderRequest | None,
+        source_payload: dict[str, Any],
+        checkpoint_payload: dict[str, Any],
+    ) -> None:
+        cache = event.get_extra(_CURRENT_CONVERSATION_HISTORY_CACHE_EXTRA_KEY, {})
+        if not isinstance(cache, dict):
+            return
+        if (
+            cache.get("provider_request") is not provider_request
+            or cache.get("payload") is not source_payload
+        ):
+            return
+        cache["checkpoint_payload"] = deepcopy(checkpoint_payload)
+        event.set_extra(_CURRENT_CONVERSATION_HISTORY_CACHE_EXTRA_KEY, cache)
 
     async def _apply_history_checkpoint(
         self,
@@ -88,9 +140,7 @@ class ConversationHistoryCollector(ContextCollectorInterface):
 
         try:
             checkpoint = await get_checkpoint(conversation_id)
-            covered_turn_count = int(
-                getattr(checkpoint, "covered_turn_count", 0) or 0
-            )
+            covered_turn_count = int(getattr(checkpoint, "covered_turn_count", 0) or 0)
             checkpoint_summary = str(getattr(checkpoint, "summary", "") or "")
             checkpoint_digest = str(
                 getattr(checkpoint, "covered_prefix_digest", "") or ""
@@ -125,14 +175,10 @@ class ConversationHistoryCollector(ContextCollectorInterface):
                 0.75,
             )
             remaining_turns = all_turns[covered_turn_count:]
-            eligible_turn_count = max(
-                0, len(remaining_turns) - exact_recent_rounds
-            )
+            eligible_turn_count = max(0, len(remaining_turns) - exact_recent_rounds)
             compress_count = (eligible_turn_count // batch_rounds) * batch_rounds
             history_tokens = _estimate_history_tokens(remaining_turns)
-            checkpoint_due = (
-                history_tokens >= history_token_budget * trigger_ratio
-            )
+            checkpoint_due = history_tokens >= history_token_budget * trigger_ratio
 
             if compress_count > 0 and checkpoint_due:
                 provider_id = str(
@@ -145,17 +191,18 @@ class ConversationHistoryCollector(ContextCollectorInterface):
                 )
                 if provider is not None:
                     task_key = (id(db), conversation_id)
+                    covered_target_count = covered_turn_count + compress_count
+                    covered_target_digest = _history_prefix_digest(
+                        all_turns[:covered_target_count]
+                    )
                     target = (
-                        covered_turn_count + compress_count,
+                        covered_target_count,
                         provider_id,
-                        _history_prefix_digest(
-                            all_turns[: covered_turn_count + compress_count]
-                        ),
+                        covered_target_digest,
                     )
                     if (
                         task_key not in _PENDING_HISTORY_CHECKPOINT_TASKS
-                        and _FAILED_HISTORY_CHECKPOINT_TARGETS.get(task_key)
-                        != target
+                        and _FAILED_HISTORY_CHECKPOINT_TARGETS.get(task_key) != target
                     ):
                         task = asyncio.create_task(
                             _generate_and_store_history_checkpoint(
@@ -164,14 +211,8 @@ class ConversationHistoryCollector(ContextCollectorInterface):
                                 conversation_id=conversation_id,
                                 previous_summary=checkpoint_summary,
                                 turns=deepcopy(remaining_turns[:compress_count]),
-                                covered_turn_count=(
-                                    covered_turn_count + compress_count
-                                ),
-                                covered_prefix_digest=_history_prefix_digest(
-                                    all_turns[
-                                        : covered_turn_count + compress_count
-                                    ]
-                                ),
+                                covered_turn_count=covered_target_count,
+                                covered_prefix_digest=covered_target_digest,
                                 expected_epoch=epoch,
                                 summary_tokens=_positive_int(
                                     settings.get(
@@ -182,6 +223,7 @@ class ConversationHistoryCollector(ContextCollectorInterface):
                             )
                         )
                         _PENDING_HISTORY_CHECKPOINT_TASKS[task_key] = task
+
                         def on_checkpoint_done(
                             done_task: asyncio.Task,
                             *,

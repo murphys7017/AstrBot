@@ -343,9 +343,7 @@ def test_minimax_prompt_renderer_separates_framework_state_from_user_content():
     assert framework_payload["format"] == "astrbot_minimax_framework_state_v1"
     assert framework_payload["state"]["session"]["user_info"]["nickname"] == "Alice"
     assert (
-        framework_payload["state"]["runtime"]["personal_state"][
-            "availability_state"
-        ]
+        framework_payload["state"]["runtime"]["personal_state"]["availability_state"]
         == "available"
     )
     assert "text" not in framework_payload["state"].get("input_context", {})
@@ -368,6 +366,33 @@ def test_minimax_prompt_renderer_separates_framework_state_from_user_content():
             "input_schema": {"type": "object", "properties": {}},
         }
     ]
+
+
+def test_minimax_prompt_renderer_places_checkpoint_before_growing_history():
+    tree = PromptBuilder("prompt")
+    history = tree.tag("history")
+    checkpoint = tree.tag("context").tag("history_recall")
+    checkpoint.tag("summary").add("Stable summary of earlier turns.")
+    conversation = history.tag("conversation")
+    turn = conversation.tag("turn")
+    turn.tag("user").add("Earlier user message.")
+    turn.tag("assistant").add("Earlier assistant response.")
+
+    result = MiniMaxPromptRenderer().render_prompt_tree(tree)
+
+    assert len(result.messages) == 3
+    checkpoint_payload = json.loads(result.messages[0]["content"][0]["text"])
+    assert checkpoint_payload["checkpoint"]["summary"] == (
+        "Stable summary of earlier turns."
+    )
+    assert result.messages[1] == {
+        "role": "user",
+        "content": "Earlier user message.",
+    }
+    assert result.messages[2] == {
+        "role": "assistant",
+        "content": "Earlier assistant response.",
+    }
 
 
 def test_render_engine_selects_minimax_renderer_from_token_plan_provider():
@@ -752,7 +777,7 @@ def test_render_engine_selects_renderer_from_provider_type_metadata_proxy(monkey
         provider_request=type(
             "RequestStub",
             (),
-                {"provider_type": "proxy_openai"},
+            {"provider_type": "proxy_openai"},
         )(),
     )
     anthropic_result = PromptRenderEngine().render(
@@ -760,7 +785,7 @@ def test_render_engine_selects_renderer_from_provider_type_metadata_proxy(monkey
         provider_request=type(
             "RequestStub",
             (),
-                {"provider_type": "proxy_anthropic"},
+            {"provider_type": "proxy_anthropic"},
         )(),
     )
     minimax_result = PromptRenderEngine().render(
@@ -768,7 +793,7 @@ def test_render_engine_selects_renderer_from_provider_type_metadata_proxy(monkey
         provider_request=type(
             "RequestStub",
             (),
-                {"provider_type": "proxy_minimax"},
+            {"provider_type": "proxy_minimax"},
         )(),
     )
 
@@ -1628,9 +1653,12 @@ def test_render_engine_places_explicit_text_before_media_blocks():
 
     result = PromptRenderEngine().render(pack, target="persona")
 
-    assert [
-        part["type"] for part in result.messages[-1]["content"]
-    ] == ["text", "text", "image_url", "image_url"]
+    assert [part["type"] for part in result.messages[-1]["content"]] == [
+        "text",
+        "text",
+        "image_url",
+        "image_url",
+    ]
     assert result.messages[-1]["content"][1]["text"] == "Plugin context"
 
 
@@ -2039,9 +2067,7 @@ def test_render_engine_writes_render_details_to_prompt_trace():
             "astrbot.core.prompt.render.engine.prompt_trace_enabled",
             return_value=True,
         ),
-        patch(
-            "astrbot.core.prompt.render.engine.record_prompt_trace"
-        ) as trace_mock,
+        patch("astrbot.core.prompt.render.engine.record_prompt_trace") as trace_mock,
     ):
         engine.render(pack, target="persona")
 

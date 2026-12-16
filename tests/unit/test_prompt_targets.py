@@ -25,25 +25,37 @@ def _slot(name: str, value, category: str) -> ContextSlot:
     return ContextSlot(name=name, value=value, category=category, source="test")
 
 
-@pytest.mark.parametrize("view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM])
+@pytest.mark.parametrize(
+    "view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM]
+)
 @pytest.mark.parametrize("text", ["帮我看看", "你好", "", "你能看得出来我在玩什么吗"])
 def test_attached_visual_context_does_not_require_keywords(view, text):
     from astrbot.core.prompt.context_views import project_prompt_context_view
 
     snapshot = {"ref": "desktop.png", "semantic_type": "desktop_snapshot"}
     explicit_image = {"ref": "upload.png"}
-    pack = ContextPack(slots={
-        "input.text": _slot("input.text", text, "input"),
-        "input.images": _slot("input.images", [snapshot, explicit_image], "input"),
-        "input.explicit_content_parts": _slot("input.explicit_content_parts", [
-            {"type": "image_url", "image_url": {"url": "desktop.png"}},
-            {"type": "image_url", "image_url": {"url": "upload.png"}},
-        ], "input"),
-        "input.media_content_parts": _slot("input.media_content_parts", [
-            {"type": "image_url", "image_url": {"url": "desktop.png"}},
-            {"type": "image_url", "image_url": {"url": "upload.png"}},
-        ], "input"),
-    })
+    pack = ContextPack(
+        slots={
+            "input.text": _slot("input.text", text, "input"),
+            "input.images": _slot("input.images", [snapshot, explicit_image], "input"),
+            "input.explicit_content_parts": _slot(
+                "input.explicit_content_parts",
+                [
+                    {"type": "image_url", "image_url": {"url": "desktop.png"}},
+                    {"type": "image_url", "image_url": {"url": "upload.png"}},
+                ],
+                "input",
+            ),
+            "input.media_content_parts": _slot(
+                "input.media_content_parts",
+                [
+                    {"type": "image_url", "image_url": {"url": "desktop.png"}},
+                    {"type": "image_url", "image_url": {"url": "upload.png"}},
+                ],
+                "input",
+            ),
+        }
+    )
     projected = project_prompt_context_view(pack, view)
     assert projected.get_slot("input.images").value == [snapshot, explicit_image]
     assert pack.get_slot("input.images").value == [snapshot, explicit_image]
@@ -51,7 +63,9 @@ def test_attached_visual_context_does_not_require_keywords(view, text):
         assert projected.get_slot(name).value == pack.get_slot(name).value
 
 
-@pytest.mark.parametrize("view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM])
+@pytest.mark.parametrize(
+    "view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM]
+)
 def test_olv_desktop_image_and_source_label_reach_provider_request(view):
     import asyncio
     import base64
@@ -67,24 +81,39 @@ def test_olv_desktop_image_and_source_label_reach_provider_request(view):
     buffer = BytesIO()
     Image.new("RGB", (2, 2), "white").save(buffer, format="PNG")
     reference = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
-    pack = ContextPack(slots={
-        "input.text": _slot("input.text", "你好", "input"),
-        "input.images": _slot("input.images", [{
-            "ref": reference,
-            "semantic_type": "desktop_snapshot",
-            "explanation": "这是用户当前桌面截图。",
-        }], "input"),
-    })
+    pack = ContextPack(
+        slots={
+            "input.text": _slot("input.text", "你好", "input"),
+            "input.images": _slot(
+                "input.images",
+                [
+                    {
+                        "ref": reference,
+                        "semantic_type": "desktop_snapshot",
+                        "explanation": "这是用户当前桌面截图。",
+                    }
+                ],
+                "input",
+            ),
+        }
+    )
     rendered = PromptRenderEngine().render(
-        pack, target=PromptTarget.PERSONA, context_view=view,
+        pack,
+        target=PromptTarget.PERSONA,
+        context_view=view,
     )
     # Persona uses a separate request prompt and keeps rendered input in contexts.
     rendered.request_prompt = "Reply to the user."
     request = ProviderRequest()
     apply_render_result_to_request(rendered, request)
-    stats = asyncio.run(normalize_provider_request_images(
-        request, max_images=4, max_total_bytes=4 * 1024 * 1024, max_dimension=1536,
-    ))
+    stats = asyncio.run(
+        normalize_provider_request_images(
+            request,
+            max_images=4,
+            max_total_bytes=4 * 1024 * 1024,
+            max_dimension=1536,
+        )
+    )
     wire_context = json.dumps(request.contexts, ensure_ascii=False)
     assert stats.normalized == 1 and stats.dropped == 0
     image_urls = [
@@ -107,51 +136,99 @@ def test_persona_request_omits_bookkeeping_without_losing_context():
     from astrbot.core.prompt.render import apply_render_result_to_request
     from astrbot.core.provider.entities import ProviderRequest
 
-    pack = ContextPack(slots={
-        "input.text": _slot("input.text", "你好", "input"),
-        "session.user_info": _slot("session.user_info", {
-            "nickname": "Alice", "role": "friend", "is_group": False,
-            "platform_name": "internal-platform", "umo": "internal-session",
-            "user_id": "internal-user", "conversation_scope": "internal-scope",
-        }, "session"),
-        "input.visible_reply_material": _slot("input.visible_reply_material", {
-            "source_text": "提醒已经创建，任务 ID：business-task-42",
-            "short_reply": True, "allow_empty": True, "preserve_facts": True,
-        }, "input"),
-        "memory.topic_state": _slot("memory.topic_state", {
-            "current_topic": "收衣服", "topic_confidence": 0.987654321,
-        }, "memory"),
-        "input.images": _slot("input.images", [{
-            "ref": "https://example.com/desktop.png",
-            "semantic_type": "desktop_snapshot",
-            "explanation": "这是用户当前桌面截图。",
-            "explanation_source": "internal-platform",
-            "context_role": "supporting", "transport": "url",
-        }], "input"),
-        "extension.system": _persona_identity_extension_slot(),
-    })
-    pack.get_slot("input.text").meta.update({
-        "raw_text": "internal-raw", "source_field": "internal-source",
-        "explanation": "internal-explanation", "context_role": "primary",
-    })
+    pack = ContextPack(
+        slots={
+            "input.text": _slot("input.text", "你好", "input"),
+            "session.user_info": _slot(
+                "session.user_info",
+                {
+                    "nickname": "Alice",
+                    "role": "friend",
+                    "is_group": False,
+                    "platform_name": "internal-platform",
+                    "umo": "internal-session",
+                    "user_id": "internal-user",
+                    "conversation_scope": "internal-scope",
+                },
+                "session",
+            ),
+            "input.visible_reply_material": _slot(
+                "input.visible_reply_material",
+                {
+                    "source_text": "提醒已经创建，任务 ID：business-task-42",
+                    "short_reply": True,
+                    "allow_empty": True,
+                    "preserve_facts": True,
+                },
+                "input",
+            ),
+            "memory.topic_state": _slot(
+                "memory.topic_state",
+                {
+                    "current_topic": "收衣服",
+                    "topic_confidence": 0.987654321,
+                },
+                "memory",
+            ),
+            "input.images": _slot(
+                "input.images",
+                [
+                    {
+                        "ref": "https://example.com/desktop.png",
+                        "semantic_type": "desktop_snapshot",
+                        "explanation": "这是用户当前桌面截图。",
+                        "explanation_source": "internal-platform",
+                        "context_role": "supporting",
+                        "transport": "url",
+                    }
+                ],
+                "input",
+            ),
+            "extension.system": _persona_identity_extension_slot(),
+        }
+    )
+    pack.get_slot("input.text").meta.update(
+        {
+            "raw_text": "internal-raw",
+            "source_field": "internal-source",
+            "explanation": "internal-explanation",
+            "context_role": "primary",
+        }
+    )
     original = deepcopy(pack)
     rendered = PromptRenderEngine().render(pack, target=PromptTarget.PERSONA)
     rendered.request_prompt = "Reply to the user."
     request = ProviderRequest()
     apply_render_result_to_request(rendered, request)
-    wire = json.dumps({
-        "system": request.system_prompt, "prompt": request.prompt,
-        "contexts": request.contexts, "images": request.image_urls,
-    }, ensure_ascii=False)
+    wire = json.dumps(
+        {
+            "system": request.system_prompt,
+            "prompt": request.prompt,
+            "contexts": request.contexts,
+            "images": request.image_urls,
+        },
+        ensure_ascii=False,
+    )
     for diagnostic in (
-        "internal-", "topic_confidence", "short_reply", "allow_empty",
-        "preserve_facts", "ag99live.companion_identity.prompt",
-        "explanation_source", "context_role", "semantic_type",
+        "internal-",
+        "topic_confidence",
+        "short_reply",
+        "allow_empty",
+        "preserve_facts",
+        "ag99live.companion_identity.prompt",
+        "explanation_source",
+        "context_role",
+        "semantic_type",
     ):
         assert diagnostic not in wire
     for fact in (
-        "Alice", "friend", "你好", "收衣服", "business-task-42",
-        "AG99live Companion Identity", "这是用户当前桌面截图。",
+        "Alice",
+        "friend",
+        "你好",
+        "收衣服",
+        "business-task-42",
+        "AG99live Companion Identity",
+        "这是用户当前桌面截图。",
     ):
         assert fact in wire
     assert "image_url" in wire and "https://example.com/desktop.png" in wire
@@ -180,8 +257,12 @@ def _persona_identity_extension_slot() -> ContextSlot:
 
 def test_redacted_slot_never_renders_original_value_or_metadata(monkeypatch):
     slot = ContextSlot(
-        "system.global", "private value", "system", "test",
-        llm_exposure="redacted", meta={"private_note": "private metadata"},
+        "system.global",
+        "private value",
+        "system",
+        "test",
+        llm_exposure="redacted",
+        meta={"private_note": "private metadata"},
     )
     pack = ContextPack(slots={slot.name: slot})
     rendered = PromptRenderEngine().render(pack, target=PromptTarget.CORE)
@@ -191,7 +272,9 @@ def test_redacted_slot_never_renders_original_value_or_metadata(monkeypatch):
     assert slot.value == "private value"
     assert rendered.metadata["render_timings"]
     records = []
-    monkeypatch.setattr("astrbot.core.prompt.context_collect.prompt_trace_enabled", lambda: True)
+    monkeypatch.setattr(
+        "astrbot.core.prompt.context_collect.prompt_trace_enabled", lambda: True
+    )
     monkeypatch.setattr(
         "astrbot.core.prompt.context_collect.record_prompt_trace",
         lambda *args, **fields: records.append(fields),
@@ -269,9 +352,7 @@ def _canonical_pack() -> ContextPack:
             "memory.persona_state": _slot(
                 "memory.persona_state", {"mood": "calm"}, "memory"
             ),
-            "knowledge.snippets": _slot(
-                "knowledge.snippets", {"text": "docs"}, "rag"
-            ),
+            "knowledge.snippets": _slot("knowledge.snippets", {"text": "docs"}, "rag"),
             "capability.tools_schema": _slot(
                 "capability.tools_schema", {"tools": []}, "tools"
             ),
@@ -299,10 +380,7 @@ def _rendered_prompt_text(result) -> str:
     return "\n".join(
         [
             result.system_prompt or "",
-            *[
-                str(message.get("content", ""))
-                for message in result.messages
-            ],
+            *[str(message.get("content", "")) for message in result.messages],
         ]
     )
 
@@ -335,7 +413,48 @@ def test_persona_projection_applies_target_local_history_window():
     assert source.get_slot("conversation.history").value["turn_count"] == 5
 
 
-@pytest.mark.parametrize("view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM])
+def test_persona_default_history_window_preserves_uncheckpointed_prefix():
+    turns = [{"id": turn_id} for turn_id in range(125)]
+    source = ContextPack(
+        slots={
+            "conversation.history": _slot(
+                "conversation.history",
+                {"turns": turns, "turn_count": len(turns)},
+                "memory",
+            )
+        }
+    )
+
+    projected = project_context_pack(source, PromptTarget.PERSONA)
+
+    assert projected.get_slot("conversation.history").value["turns"] == turns
+
+
+def test_persona_explicit_history_window_still_truncates():
+    turns = [{"id": turn_id} for turn_id in range(125)]
+    source = ContextPack(
+        slots={
+            "conversation.history": _slot(
+                "conversation.history",
+                {"turns": turns, "turn_count": len(turns)},
+                "memory",
+            )
+        }
+    )
+
+    projected = project_context_pack(
+        source,
+        PromptTarget.PERSONA,
+        history_turns=100,
+    )
+
+    retained = projected.get_slot("conversation.history").value["turns"]
+    assert retained == turns[-100:]
+
+
+@pytest.mark.parametrize(
+    "view", [PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM]
+)
 def test_direct_persona_views_use_recent_history_without_topic_summaries(view):
     from astrbot.core.prompt.context_views import project_prompt_context_view
 
@@ -374,14 +493,6 @@ def test_persona_projection_drops_execution_capability_extensions():
 
     assert persona.get_slot("extension.capability") is None
     assert core.get_slot("extension.capability") is not None
-
-
-
-
-
-
-
-
 
 
 def test_targetless_render_defaults_to_core_projection():
@@ -428,28 +539,41 @@ def test_persona_progress_view_keeps_only_phase_local_persona_facts():
     assert "persona.prompt" not in result.metadata["selected_slot_names"]
 
 
-@pytest.mark.parametrize("renderer", [
-    BasePromptRenderer, OpenAIPromptRenderer, AnthropicPromptRenderer,
-    MiniMaxPromptRenderer,
-])
+@pytest.mark.parametrize(
+    "renderer",
+    [
+        BasePromptRenderer,
+        OpenAIPromptRenderer,
+        AnthropicPromptRenderer,
+        MiniMaxPromptRenderer,
+    ],
+)
 def test_progress_acknowledgement_reaches_final_request_once(renderer):
     import json
     from copy import deepcopy
 
     from astrbot.core.provider.entities import ProviderRequest
 
-    pack = ContextPack(slots={
-        "input.visible_reply_material": _slot(
-            "input.visible_reply_material", {"progress_context": "工具仍在执行"}, "input"
-        ),
-        "input.previous_persona_acknowledgement": _slot(
-            "input.previous_persona_acknowledgement", {"text": "已经确认 marker_ack"}, "input"
-        ),
-    })
+    pack = ContextPack(
+        slots={
+            "input.visible_reply_material": _slot(
+                "input.visible_reply_material",
+                {"progress_context": "工具仍在执行"},
+                "input",
+            ),
+            "input.previous_persona_acknowledgement": _slot(
+                "input.previous_persona_acknowledgement",
+                {"text": "已经确认 marker_ack"},
+                "input",
+            ),
+        }
+    )
     original = deepcopy(pack)
     engine = PromptRenderEngine(default_renderer=renderer())
     rendered = engine.render(
-        pack, target=PromptTarget.PERSONA, context_view=PromptContextView.PROGRESS,
+        pack,
+        target=PromptTarget.PERSONA,
+        context_view=PromptContextView.PROGRESS,
         profile=PromptRenderProfile(name="progress", request_prompt="报告进度"),
     )
     request = ProviderRequest()
@@ -470,28 +594,49 @@ def test_progress_acknowledgement_reaches_final_request_once(renderer):
     assert empty.messages == absent.messages
 
 
-@pytest.mark.parametrize("view", [
-    PromptContextView.TURN_PLAN, PromptContextView.OLV_STREAM,
-    PromptContextView.FINAL_RESULT,
-])
+@pytest.mark.parametrize(
+    "view",
+    [
+        PromptContextView.TURN_PLAN,
+        PromptContextView.OLV_STREAM,
+        PromptContextView.FINAL_RESULT,
+    ],
+)
 @pytest.mark.parametrize("window", [0, 1, 50, 300])
-def test_direct_persona_views_preserve_configured_history_candidate_window(view, window):
+def test_direct_persona_views_preserve_configured_history_candidate_window(
+    view, window
+):
     import json
     from copy import deepcopy
 
     from astrbot.core.provider.entities import ProviderRequest
 
-    pack = ContextPack(slots={
-        "input.text": _slot("input.text", "继续", "input"),
-        "conversation.history": _slot("conversation.history", {"turns": [
-            {"user_message": {"role": "user", "content": f"marker_history_{i}"},
-             "assistant_message": {"role": "assistant", "content": "好"}}
-            for i in range(12)
-        ]}, "conversation"),
-    })
+    pack = ContextPack(
+        slots={
+            "input.text": _slot("input.text", "继续", "input"),
+            "conversation.history": _slot(
+                "conversation.history",
+                {
+                    "turns": [
+                        {
+                            "user_message": {
+                                "role": "user",
+                                "content": f"marker_history_{i}",
+                            },
+                            "assistant_message": {"role": "assistant", "content": "好"},
+                        }
+                        for i in range(12)
+                    ]
+                },
+                "conversation",
+            ),
+        }
+    )
     original = deepcopy(pack)
     rendered = PromptRenderEngine().render(
-        pack, target=PromptTarget.PERSONA, context_view=view,
+        pack,
+        target=PromptTarget.PERSONA,
+        context_view=view,
         profile=PromptRenderProfile(
             name="configured_persona", history_turns=window, request_prompt="回复"
         ),
@@ -506,7 +651,7 @@ def test_direct_persona_views_preserve_configured_history_candidate_window(view,
     budget = rendered.metadata["context_budgets"]["conversation_history"]
     assert budget["limit_amount"] == window
     assert budget["retained_amount"] == expected
-    assert budget["limit_estimated_tokens"] == 16000
+    assert budget["limit_estimated_tokens"] == 100000
     assert pack == original
 
 
@@ -528,8 +673,8 @@ def test_persona_turn_plan_view_bounds_history_and_keeps_persona_extension():
     assert "conversation.pending_execution_continuity" not in selected
     assert "extension.system" in selected
     assert "AG99live Companion Identity" in _rendered_prompt_text(result)
-    assert history_budget["limit_amount"] == 300
-    assert history_budget["limit_estimated_tokens"] == 16000
+    assert history_budget["limit_amount"] == 100
+    assert history_budget["limit_estimated_tokens"] == 100000
     continuity_messages = [
         message
         for message in result.messages
@@ -541,9 +686,7 @@ def test_persona_turn_plan_view_bounds_history_and_keeps_persona_extension():
 
 
 def test_minimax_turn_plan_does_not_receive_core_execution_continuity():
-    result = PromptRenderEngine(
-        default_renderer=MiniMaxPromptRenderer()
-    ).render(
+    result = PromptRenderEngine(default_renderer=MiniMaxPromptRenderer()).render(
         _canonical_pack(),
         target=PromptTarget.PERSONA,
         context_view=PromptContextView.TURN_PLAN,
@@ -575,11 +718,12 @@ def test_persona_proactive_view_keeps_persona_system_extensions():
     assert "memory.short_term" in selected
     assert "extension.system" in selected
     assert "AG99live Companion Identity" in _rendered_prompt_text(result)
-    assert result.metadata["context_budgets"]["conversation_history"]["limit_amount"] == 300
+    assert result.metadata["context_budgets"]["conversation_history"]["limit_amount"] == 100
     assert (
-        result.metadata["context_budgets"]["conversation_history"]
-        ["limit_estimated_tokens"]
-        == 1800
+        result.metadata["context_budgets"]["conversation_history"][
+            "limit_estimated_tokens"
+        ]
+        == 100000
     )
 
 
@@ -601,17 +745,16 @@ def test_persona_proactive_view_enforces_its_history_token_budget():
         pack,
         target=PromptTarget.PERSONA,
         context_view=PromptContextView.PROACTIVE,
+        config=SimpleNamespace(
+            provider_settings={"prompt_history_default_tokens": 1800}
+        ),
     )
     history_budget = result.metadata["context_budgets"]["conversation_history"]
 
     assert history_budget["retained_amount"] < 3
-    assert history_budget["retained_estimated_tokens"] <= 1200
+    assert history_budget["retained_estimated_tokens"] <= 1800
     assert "context_view_history_limit" not in history_budget["truncation_reasons"]
-    assert "persona_recent_token_budget" in history_budget["truncation_reasons"]
-
-
-
-
+    assert "history_estimated_token_limit" in history_budget["truncation_reasons"]
 
 
 def test_direct_slot_with_malformed_targets_is_hidden():
@@ -631,8 +774,6 @@ def test_direct_slot_with_malformed_targets_is_hidden():
         assert project_context_pack(pack, target).get_slot("input.text") is None
 
 
-
-
 def test_core_projection_keeps_execution_context_without_persona_material():
     projected = project_context_pack(_canonical_pack(), PromptTarget.CORE)
 
@@ -647,9 +788,7 @@ def test_core_projection_keeps_execution_context_without_persona_material():
     assert projected.get_slot("system.core_execution_context") is not None
 
 
-
-
-def test_persona_history_keeps_relevant_old_anchor_after_recent_compaction():
+def test_persona_history_prefix_is_stable_when_current_input_changes():
     turns = []
     for index in range(60):
         topic = "星图计划" if index == 4 else "日常闲聊"
@@ -677,34 +816,26 @@ def test_persona_history_keeps_relevant_old_anchor_after_recent_compaction():
         }
     )
 
-    persona = project_context_pack(
-        pack,
-        PromptTarget.PERSONA,
-        history_turns=300,
-    )
+    persona = project_context_pack(pack, PromptTarget.PERSONA)
 
     history = persona.get_slot("conversation.history")
-    retained_turns = history.value["relevant_anchors"]
-    projection = history.meta["persona_history_projection"]
-
-    assert projection["candidate_turn_count"] == 60
-    assert projection["recent_turn_count"] < 60
-    assert projection["anchor_turn_count"] >= 1
-    assert any(
-        turn["user_message"]["content"].startswith("星图计划")
-        for turn in retained_turns
+    assert len(history.value["turns"]) == 60
+    assert history.value["relevant_anchors"] == []
+    first = PromptRenderEngine().render(
+        pack, target="persona", context_view="turn_plan"
     )
-    first = PromptRenderEngine().render(pack, target="persona", context_view="turn_plan")
     pack.get_slot("input.text").value = "只聊日常"
-    second = PromptRenderEngine().render(pack, target="persona", context_view="turn_plan")
-    first_recent = [message for message in first.messages[:-1] if not message.get("_no_save")]
-    second_recent = [message for message in second.messages[:-1] if not message.get("_no_save")]
-    assert first_recent == second_recent
-    assert "星图计划" in str(first.messages)
-    assert any(
-        message.get("_no_save") and "Selected excerpts" in str(message["content"])
-        for message in first.messages
+    second = PromptRenderEngine().render(
+        pack, target="persona", context_view="turn_plan"
     )
+    first_recent = [
+        message for message in first.messages[:-1] if not message.get("_no_save")
+    ]
+    second_recent = [
+        message for message in second.messages[:-1] if not message.get("_no_save")
+    ]
+    assert first_recent == second_recent
+    assert "Selected excerpts" not in str(first.messages)
     assert len(pack.get_slot("conversation.history").value["turns"]) == 60
 
 
@@ -726,7 +857,10 @@ def test_core_router_projection_is_bounded_and_excludes_persona_context(renderer
     history = {
         "turns": [
             {
-                "user_message": {"role": "user", "content": f"user-{index}-" + "x" * 900},
+                "user_message": {
+                    "role": "user",
+                    "content": f"user-{index}-" + "x" * 900,
+                },
                 "assistant_message": {"role": "assistant", "content": f"reply-{index}"},
             }
             for index in range(6)
@@ -737,8 +871,12 @@ def test_core_router_projection_is_bounded_and_excludes_persona_context(renderer
             "system.global": _slot("system.global", "global identity", "system"),
             "system.base": _slot("system.base", "base instructions", "system"),
             "persona.prompt": _slot("persona.prompt", "persona identity", "persona"),
-            "memory.persona_state": _slot("memory.persona_state", {"name": "Alice"}, "memory"),
-            "memory.short_term": _slot("memory.short_term", {"summary": "personal memory"}, "memory"),
+            "memory.persona_state": _slot(
+                "memory.persona_state", {"name": "Alice"}, "memory"
+            ),
+            "memory.short_term": _slot(
+                "memory.short_term", {"summary": "personal memory"}, "memory"
+            ),
             "input.text": _slot("input.text", "Continue that task", "input"),
             "input.quoted_text": _slot("input.quoted_text", "quoted request", "input"),
             "input.images": _slot(
@@ -746,11 +884,21 @@ def test_core_router_projection_is_bounded_and_excludes_persona_context(renderer
                 [{"ref": "private_desktop.png", "semantic_type": "desktop_snapshot"}],
                 "input",
             ),
-            "input.attachment_summary": _slot("input.attachment_summary", {"images": 1}, "input"),
-            "input.visible_reply_material": _slot("input.visible_reply_material", {"text": "already sent"}, "input"),
-            "session.datetime": _slot("session.datetime", {"text": "2026-10-23"}, "session"),
-            "conversation.history": _slot("conversation.history", history, "conversation"),
-            "conversation.group_recent": _slot("conversation.group_recent", {"records": ["ambient"]}, "conversation"),
+            "input.attachment_summary": _slot(
+                "input.attachment_summary", {"images": 1}, "input"
+            ),
+            "input.visible_reply_material": _slot(
+                "input.visible_reply_material", {"text": "already sent"}, "input"
+            ),
+            "session.datetime": _slot(
+                "session.datetime", {"text": "2026-10-23"}, "session"
+            ),
+            "conversation.history": _slot(
+                "conversation.history", history, "conversation"
+            ),
+            "conversation.group_recent": _slot(
+                "conversation.group_recent", {"records": ["ambient"]}, "conversation"
+            ),
             "conversation.pending_execution_continuity": ContextSlot(
                 name="conversation.pending_execution_continuity",
                 value={
@@ -807,7 +955,7 @@ def test_core_router_projection_is_bounded_and_excludes_persona_context(renderer
         "status": "cancelled",
         "resume_recommended": True,
     }
-    assert len(projected.get_slot("conversation.history").value["turns"]) == 4
+    assert len(projected.get_slot("conversation.history").value["turns"]) == 5
     assert len(pack.get_slot("conversation.history").value["turns"]) == 6
     renderer = PromptRenderEngine(default_renderer=renderer_type())
     profile = PromptRenderProfile(
@@ -828,6 +976,9 @@ def test_core_router_projection_is_bounded_and_excludes_persona_context(renderer
         ),
     )
     blocked = renderer.render(
-        pack, target=PromptTarget.CORE_ROUTER, profile=profile, event=desktop_blocked,
+        pack,
+        target=PromptTarget.CORE_ROUTER,
+        profile=profile,
+        event=desktop_blocked,
     )
     assert "attachment_summary" not in _rendered_prompt_text(blocked)

@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.modalities import (
     log_context_sanitize_stats,
     sanitize_contexts_by_modalities,
@@ -309,6 +310,14 @@ class LLMSummaryCompressor:
         # generate summary
         try:
             response = await self.provider.text_chat(contexts=sanitized_summary_contexts)
+            log_prompt_cache_cohort(
+                self.provider,
+                response,
+                origin="context_compressor",
+                target="history_checkpoint",
+                phase="history_summary",
+                stream=False,
+            )
             summary_content = (response.completion_text or "").strip()
         except Exception as e:
             logger.error(f"Failed to generate summary: {e}")

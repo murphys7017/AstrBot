@@ -133,6 +133,22 @@ def test_request_adapter_applies_system_prompt_history_and_text_user_message():
     assert apply_result.warnings == []
 
 
+def test_request_adapter_copies_prompt_cohort_metadata_without_prompt_content():
+    request = ProviderRequest()
+    result = RenderResult(
+        messages=[],
+        metadata={
+            "prompt_target": "persona",
+            "render_profile": "olv_direct_reply",
+        },
+    )
+
+    apply_render_result_to_request(result, request)
+
+    assert request.metadata["prompt_target"] == "persona"
+    assert request.metadata["prompt_phase"] == "olv_direct_reply"
+
+
 def test_transient_prompt_message_is_near_current_input_and_not_cached_in_pack():
     class TransientCollector:
         plugin_id = "transient_state"

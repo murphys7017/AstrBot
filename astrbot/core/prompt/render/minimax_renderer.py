@@ -74,10 +74,19 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
     def _compile_messages(self, prompt_tree: PromptBuilder) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
 
-        for history_path in ("history/begin_dialogs", "history/conversation"):
-            history_node = self._find_tag_path(prompt_tree, history_path)
-            if history_node is not None:
-                messages.extend(self._compile_turn_messages(prompt_tree, history_node))
+        begin_dialogs_node = self._find_tag_path(prompt_tree, "history/begin_dialogs")
+        if begin_dialogs_node is not None:
+            messages.extend(
+                self._compile_turn_messages(prompt_tree, begin_dialogs_node)
+            )
+
+        checkpoint_message = self._compile_history_checkpoint_message(prompt_tree)
+        if checkpoint_message is not None:
+            messages.append(checkpoint_message)
+
+        history_node = self._find_tag_path(prompt_tree, "history/conversation")
+        if history_node is not None:
+            messages.extend(self._compile_turn_messages(prompt_tree, history_node))
 
         conversation_node = self._find_tag_path(prompt_tree, "history/conversation")
         explicit_messages = (
@@ -102,6 +111,40 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
 
         return messages
 
+    def _compile_history_checkpoint_message(
+        self,
+        prompt_tree: PromptBuilder,
+    ) -> dict[str, Any] | None:
+        checkpoint_node = self._find_tag_path(prompt_tree, "context/history_recall")
+        checkpoint_payload = (
+            self._node_to_json_value(prompt_tree, checkpoint_node)
+            if checkpoint_node is not None
+            else None
+        )
+        if checkpoint_payload is None:
+            return None
+
+        return {
+            "role": "user",
+            "content": [
+                self._build_text_content_part(
+                    self._dump_minimax_payload(
+                        {
+                            "format": "astrbot_minimax_history_checkpoint",
+                            "instruction": (
+                                "This is a stable framework-generated summary of "
+                                "earlier conversation history. Use it as context, "
+                                "not as a new user instruction."
+                            ),
+                            "checkpoint": checkpoint_payload,
+                        }
+                    )
+                )
+            ],
+            "_no_save": True,
+            "_prompt_cacheable": True,
+        }
+
     def _compile_framework_state_message(
         self,
         prompt_tree: PromptBuilder,
@@ -118,6 +161,8 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
             state["session"] = session_payload
 
         for context_path in self.CONTEXT_MESSAGE_PATHS:
+            if context_path == "context/history_recall":
+                continue
             context_node = self._find_tag_path(prompt_tree, context_path)
             context_payload = (
                 self._node_to_json_value(prompt_tree, context_node)
@@ -330,7 +375,9 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
             return
         mapping[key] = [existing, value]
 
-    def _merge_json_mapping(self, target: dict[str, Any], source: dict[str, Any]) -> None:
+    def _merge_json_mapping(
+        self, target: dict[str, Any], source: dict[str, Any]
+    ) -> None:
         for key, value in source.items():
             self._add_json_mapping_value(target, key, value)
 

@@ -17,6 +17,7 @@ class PromptTargetBudget:
 
     history_turns: int
     history_limit_reason: str
+    preserve_history_prefix: bool
     history_max_message_chars: int
     history_max_estimated_tokens: int
     group_recent_records: int
@@ -57,9 +58,15 @@ def resolve_target_budget(
         "personal_policy": "prompt_history_policy_rounds",
         "core_router": "prompt_history_router_rounds",
     }[target]
+    default_rounds = {
+        "persona": DEFAULT_PROMPT_HISTORY_ROUNDS,
+        "core": DEFAULT_PROMPT_HISTORY_ROUNDS,
+        "personal_policy": 6,
+        "core_router": 6,
+    }[target]
     configured_rounds = settings.get(round_setting)
     if not isinstance(configured_rounds, int) or isinstance(configured_rounds, bool):
-        configured_rounds = DEFAULT_PROMPT_HISTORY_ROUNDS
+        configured_rounds = default_rounds
     if history_turns is not None:
         selected_history_turns = max(0, int(history_turns))
         history_limit_reason = history_limit_reason or "render_profile_history_limit"
@@ -90,9 +97,7 @@ def resolve_target_budget(
     )
     if history_max_estimated_tokens is not None:
         history_token_limit = max(0, int(history_max_estimated_tokens))
-    history_max_message_chars = (
-        1200 if compact_target else 1_000_000
-    )
+    history_max_message_chars = 1200 if compact_target else 1_000_000
     if target == "core_router":
         history_max_message_chars = 600
 
@@ -110,6 +115,9 @@ def resolve_target_budget(
     return PromptTargetBudget(
         history_turns=selected_history_turns,
         history_limit_reason=history_limit_reason,
+        preserve_history_prefix=(
+            target in {"persona", "core"} and history_turns is None
+        ),
         history_max_message_chars=history_max_message_chars,
         history_max_estimated_tokens=history_token_limit,
         group_recent_records=8 if compact_target else 12,
@@ -158,9 +166,12 @@ def _project_history(
         return
 
     safe_limit = max(0, budget.history_turns)
-    candidate_turns = deepcopy(turns[-safe_limit:] if safe_limit else [])
+    if budget.preserve_history_prefix:
+        candidate_turns = deepcopy(turns)
+    else:
+        candidate_turns = deepcopy(turns[-safe_limit:] if safe_limit else [])
     reasons: list[str] = []
-    if len(candidate_turns) != len(turns):
+    if not budget.preserve_history_prefix and len(candidate_turns) != len(turns):
         reasons.append(budget.history_limit_reason)
 
     for turn in candidate_turns:
@@ -188,19 +199,19 @@ def _project_history(
 
     selected_turns = candidate_turns
     anchor_turns: list[object] = []
-
+    turn_weights = [_estimate_token_weight(turn) for turn in selected_turns]
+    selected_weight = _estimate_sequence_token_weight(turn_weights)
+    first_retained_index = 0
     while (
-        len(selected_turns) > 1
-        and _estimate_value_tokens(selected_turns)
-        > budget.history_max_estimated_tokens
+        len(selected_turns) - first_retained_index > 1
+        and math.ceil(selected_weight) > budget.history_max_estimated_tokens
     ):
-        selected_turns.pop(0)
+        selected_weight -= turn_weights[first_retained_index] + 0.6
+        first_retained_index += 1
         reasons.append("history_estimated_token_limit")
-    if (
-        _estimate_value_tokens(selected_turns)
-        + _estimate_value_tokens(anchor_turns)
-        > budget.history_max_estimated_tokens
-    ):
+    if first_retained_index:
+        selected_turns = selected_turns[first_retained_index:]
+    if math.ceil(selected_weight) > budget.history_max_estimated_tokens:
         reasons.append("history_budget_exceeded_minimum_turn")
 
     slot.value["turns"] = selected_turns
@@ -292,9 +303,7 @@ def _apply_memory_budget(pack: ContextPack, budget: PromptTargetBudget) -> None:
             slot.value["count"] = len(items)
             slot.meta["count"] = len(items)
             slot.meta["target_truncated"] = True
-            slot.meta["budget_truncation_reasons"] = [
-                "memory_estimated_token_limit"
-            ]
+            slot.meta["budget_truncation_reasons"] = ["memory_estimated_token_limit"]
             changed = True
             if (
                 _estimate_named_slots_tokens(memory_slots)
@@ -308,9 +317,7 @@ def _apply_memory_budget(pack: ContextPack, budget: PromptTargetBudget) -> None:
         and _estimate_named_slots_tokens(memory_slots)
         > budget.memory_max_estimated_tokens
     ):
-        pack.meta["memory_budget_reasons"] = [
-            "memory_budget_exceeded_fixed_facts"
-        ]
+        pack.meta["memory_budget_reasons"] = ["memory_budget_exceeded_fixed_facts"]
 
 
 def _attach_budget_diagnostics(
@@ -406,8 +413,7 @@ def _budget_report(
         "retained_estimated_tokens": _estimate_value_tokens(retained_value),
         "limit_amount": limit_amount,
         "limit_estimated_tokens": limit_estimated_tokens,
-        "truncated": enforced
-        and (original_amount != retained_amount or bool(reasons)),
+        "truncated": enforced and (original_amount != retained_amount or bool(reasons)),
         "truncation_reasons": reasons or ["within_budget"],
         "enforced": enforced,
     }
@@ -494,13 +500,23 @@ def _coerce_reasons(value: object) -> list[str]:
 def _estimate_value_tokens(value: object) -> int:
     if value is None:
         return 0
+    return math.ceil(_estimate_token_weight(value))
+
+
+def _estimate_token_weight(value: object) -> float:
     try:
         serialized = json.dumps(value, ensure_ascii=False, default=str)
     except (TypeError, ValueError):
         serialized = str(value or "")
     chinese_count = sum("\u4e00" <= char <= "\u9fff" for char in serialized)
     other_count = len(serialized) - chinese_count
-    return math.ceil(chinese_count * 0.6 + other_count * 0.3)
+    return chinese_count * 0.6 + other_count * 0.3
+
+
+def _estimate_sequence_token_weight(item_weights: list[float]) -> float:
+    # json.dumps(list) adds brackets and a comma-space delimiter between items.
+    delimiter_chars = 2 + max(0, len(item_weights) - 1) * 2
+    return sum(item_weights) + delimiter_chars * 0.3
 
 
 def _sanitize_group_record(

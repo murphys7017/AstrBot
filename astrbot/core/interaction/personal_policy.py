@@ -29,6 +29,7 @@ from astrbot.core.prompt.render import (
     PromptTarget,
 )
 from astrbot.core.provider import Provider
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest
 from astrbot.core.snapshots import SnapshotScope, resolve_desktop_frame_attachment
 
@@ -593,6 +594,14 @@ class PersonalPolicyAgent:
                     compiled_output_contract=validated_contract,
                 ),
                 timeout=interaction_config.personal_policy_timeout,
+            )
+            log_prompt_cache_cohort(
+                provider,
+                response,
+                origin="interaction.personal_policy",
+                target=PromptTarget.PERSONAL_POLICY.value,
+                phase="personal_policy",
+                stream=False,
             )
         except asyncio.TimeoutError:
             return fail("timeout", provider_call_started=provider_call_started)

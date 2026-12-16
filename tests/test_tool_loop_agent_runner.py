@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -21,6 +21,7 @@ from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
 from astrbot.core.provider.provider import Provider
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
@@ -463,6 +464,36 @@ def test_sanitize_malformed_tool_call_names():
         runner.MALFORMED_TOOL_NAME_PLACEHOLDER,
         "valid_tool",
     ]
+
+
+def test_prompt_cache_cohort_log_uses_request_origin_and_cache_usage():
+    with patch(
+        "astrbot.core.provider.cache_diagnostics.logger.info"
+    ) as info:
+        log_prompt_cache_cohort(
+            MockProvider(),
+            LLMResponse(
+                role="assistant",
+                usage=TokenUsage(input_other=80, input_cached=20, output=5),
+            ),
+            origin="agent_runner",
+            target="persona",
+            phase="olv_direct_reply",
+            model="test_model",
+            stream=True,
+        )
+
+    message = info.call_args.args[0]
+    values = info.call_args.args[1:]
+    assert "DIAG prompt.cache.cohort" in message
+    assert values[3:7] == (
+        "agent_runner",
+        "persona",
+        "olv_direct_reply",
+        True,
+    )
+    assert values[8:11] == (100, 20, 80)
+    assert values[-1] == "20.0%"
 
 
 def test_extra_user_content_parts_are_sanitized_for_text_only_provider():

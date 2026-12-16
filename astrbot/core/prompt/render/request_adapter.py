@@ -74,6 +74,18 @@ class ProviderRequestAdapter:
             message.pop("_prompt_transient", None)
             message.pop("_prompt_transient_placement", None)
         request.metadata = dict(request.metadata or {})
+        prompt_target = result.metadata.get("prompt_target")
+        if isinstance(prompt_target, str) and prompt_target:
+            request.metadata["prompt_target"] = prompt_target
+            request.metadata["prompt_origin"] = prompt_target
+        prompt_phase = (
+            result.metadata.get("render_profile")
+            or result.metadata.get("context_view")
+            or "default"
+        )
+        request.metadata["prompt_phase"] = (
+            prompt_phase if isinstance(prompt_phase, str) else "default"
+        )
         if transient_indices:
             request.metadata[PROMPT_TRANSIENT_MESSAGE_INDICES_KEY] = transient_indices
         else:
