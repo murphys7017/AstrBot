@@ -13,6 +13,7 @@ from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.utils.runtime_diagnostics import log_provider_controls
 
+from ..cache_diagnostics import log_prompt_request_shape
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 from .openai_source import ProviderOpenAIOfficial
@@ -643,6 +644,13 @@ class ProviderDeepSeek(ProviderOpenAIOfficial):
     ) -> LLMResponse:
         payloads, extra_body, tools = self._prepare_request(payloads, tools)
         log_provider_controls(self, payloads, extra_body, stream=False)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=False,
+        )
 
         completion = await self.client.chat.completions.create(
             **payloads,
@@ -671,7 +679,10 @@ class ProviderDeepSeek(ProviderOpenAIOfficial):
             ),
         )
 
-        return await self._parse_openai_completion(completion, tools)
+        response = await self._parse_openai_completion(completion, tools)
+        if diagnostic_request_id:
+            response._prompt_cache_diagnostic_request_id = diagnostic_request_id
+        return response
 
     async def _query_stream(
         self,
@@ -682,6 +693,13 @@ class ProviderDeepSeek(ProviderOpenAIOfficial):
     ) -> AsyncGenerator[LLMResponse, None]:
         payloads, extra_body, tools = self._prepare_request(payloads, tools)
         log_provider_controls(self, payloads, extra_body, stream=True)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=True,
+        )
 
         stream = await self.client.chat.completions.create(
             **payloads,
@@ -744,6 +762,8 @@ class ProviderDeepSeek(ProviderOpenAIOfficial):
                 ),
             )
             llm_response = await self._parse_openai_completion(final_completion, tools)
+            if diagnostic_request_id:
+                llm_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
             yield llm_response
         except Exception as e:
             logger.error("get_final_completion failed: error_type=%s", type(e).__name__)

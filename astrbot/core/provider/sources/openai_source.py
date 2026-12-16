@@ -36,6 +36,7 @@ from astrbot.core.agent.tool import ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
+from astrbot.core.provider.cache_diagnostics import log_prompt_request_shape
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderCompletionStatus,
@@ -681,6 +682,13 @@ class ProviderOpenAIOfficial(Provider):
         model = payloads.get("model", "").lower()
 
         self._sanitize_assistant_messages(payloads)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=False,
+        )
 
         completion = await self.client.chat.completions.create(
             **payloads,
@@ -701,6 +709,8 @@ class ProviderOpenAIOfficial(Provider):
         )
 
         llm_response = await self._parse_openai_completion(completion, tools)
+        if diagnostic_request_id:
+            llm_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
         self._log_prompt_cache_usage(
             completion,
             model=payloads.get("model"),
@@ -794,6 +804,13 @@ class ProviderOpenAIOfficial(Provider):
         self._apply_provider_specific_request_overrides(payloads, extra_body)
         self._drop_provider_only_request_keys(extra_body)
         self._sanitize_assistant_messages(payloads)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=True,
+        )
 
         stream = await self.client.chat.completions.create(
             **payloads,
@@ -879,6 +896,8 @@ class ProviderOpenAIOfficial(Provider):
                 model=payloads.get("model"),
                 stream=True,
             )
+            if diagnostic_request_id:
+                llm_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
             if streamed_text.strip() and not has_final_text:
                 llm_response.completion_text = streamed_text
             yield llm_response
@@ -1001,7 +1020,7 @@ class ProviderOpenAIOfficial(Provider):
                         import ast
 
                         parsed = ast.literal_eval(check_content)
-                    except (ValueError, SyntaxError):
+                    except (ValueError, SyntaxError, TypeError):
                         parsed = None
 
                 if isinstance(parsed, list):

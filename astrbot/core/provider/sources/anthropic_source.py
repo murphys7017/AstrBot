@@ -22,6 +22,7 @@ from astrbot.core.agent.message import (
 )
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
+from astrbot.core.provider.cache_diagnostics import log_prompt_request_shape
 from astrbot.core.provider.entities import (
     LLMResponse,
     ProviderCompletionStatus,
@@ -716,6 +717,13 @@ class ProviderAnthropic(Provider):
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
         log_provider_controls(self, payloads, extra_body, stream=False)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=False,
+        )
 
         try:
             completion = await self.client.messages.create(
@@ -800,6 +808,8 @@ class ProviderAnthropic(Provider):
             completion_id=completion.id,
             stop_reason=completion.stop_reason,
         )
+        if diagnostic_request_id:
+            llm_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
         return llm_response
 
     async def _query_stream(
@@ -838,6 +848,13 @@ class ProviderAnthropic(Provider):
         self._apply_thinking_config(payloads)
         self._sanitize_assistant_messages(payloads)
         log_provider_controls(self, payloads, extra_body, stream=True)
+        diagnostic_request_id = log_prompt_request_shape(
+            self,
+            payloads,
+            conversation_id=conversation_id,
+            extra_body=extra_body,
+            stream=True,
+        )
 
         async with self.client.messages.stream(
             **payloads,
@@ -998,6 +1015,8 @@ class ProviderAnthropic(Provider):
             completion_id=id,
             stop_reason=stop_reason,
         )
+        if diagnostic_request_id:
+            final_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
         yield final_response
 
     async def text_chat(

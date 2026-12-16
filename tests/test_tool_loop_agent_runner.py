@@ -486,13 +486,14 @@ def test_prompt_cache_cohort_log_uses_request_origin_and_cache_usage():
     message = info.call_args.args[0]
     values = info.call_args.args[1:]
     assert "DIAG prompt.cache.cohort" in message
-    assert values[3:7] == (
+    assert values[3] == "unavailable"
+    assert values[4:8] == (
         "agent_runner",
         "persona",
         "olv_direct_reply",
         True,
     )
-    assert values[8:11] == (100, 20, 80)
+    assert values[9:12] == (100, 20, 80)
     assert values[-1] == "20.0%"
 
 
