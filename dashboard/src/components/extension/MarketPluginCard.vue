@@ -108,6 +108,7 @@ const handleOpen = () => {
             v-if="plugin?.social_link"
             :href="plugin.social_link"
             target="_blank"
+            rel="noopener noreferrer"
             @click.stop
             class="text-subtitle-2 font-weight-medium"
             style="
@@ -177,6 +178,7 @@ const handleOpen = () => {
         class="market-action-btn"
         :href="plugin.repo"
         target="_blank"
+        rel="noopener noreferrer"
         style="height: 32px"
       >
         <v-icon icon="mdi-github" start size="small"></v-icon>

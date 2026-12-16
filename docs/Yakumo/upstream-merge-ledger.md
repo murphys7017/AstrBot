@@ -2176,3 +2176,93 @@ Validation:
 - The Python 3.12 virtual environment cannot import `_ssl` on this host, so the
   focused pytest run used the available Python 3.11 environment with queued
   Loguru sinks disabled. No running service was restarted.
+
+## 2026-12-16 Selected Dashboard Intake (cached upstream snapshot)
+
+Reviewed the locally available official `upstream/master` snapshot at
+`75a617640733798fdd26b0e5218246d2e3fa562a` (2026-12-15). Refreshing the
+remote failed because the GitHub connection was reset, so this is a cached
+reference and is not asserted to be the current online HEAD. The local AG99
+branch is `master` at `577fdb41a` before this intake; its three Dashboard
+absorption commits already cover plugin-view sidebar discovery, plugin config
+load/save protection, market category counts, update ordering, decorative
+emoji accessibility, chat sidebar resizing, and plugin detail sticky state.
+
+Absorbed by local rewrite:
+
+- `ac53b1957` (`#11438`): each queued global toast receives a monotonic ID, and
+  the global Vuetify snackbar is keyed by that ID so each queued toast starts
+  its own timeout. This applies to the local Pinia toast queue and global
+  `App.vue` snackbar.
+- `eb734809e` (`#11182`): session history loading now starts before route
+  navigation, so the chat enters its per-session loading state before an empty
+  route render can briefly show the welcome screen. The existing per-session
+  load epochs and current-session guard remain authoritative.
+
+Not selected after compatibility review:
+
+- `aac979eb3` (`#11914`): the upstream mobile section-chip navigation does not
+  exist in the local single-page `Settings.vue` layout.
+- `b78c1e564` (`#11702`): upstream custom plugin-view icons require a new
+  backend metadata/API contract; the current local plugin sidebar derives
+  standard icons from view metadata.
+- ChatUI workspace, interactive plugin message, and plugin tab redesign commits
+  require upstream route, event, or API contracts and need separate local
+  protocol adaptation before they can be considered absorbed.
+
+Validation:
+
+- Dashboard `vue-tsc --noEmit` passed after the toast and session-switch
+  adaptations.
+- Dashboard production build passed. Google Fonts download timed out and Vite
+  continued with the configured fallback; the existing missing `mdi-platform`
+  and `mdi-subset` warnings remain.
+- `git diff --check` passed for the working-tree changes.
+
+## 2026-12-16 Follow-up Intake (`upstream/master` at `416c9d8bc`)
+
+Refreshed the official remote after the previous cached snapshot at
+`75a617640733798fdd26b0e5218246d2e3fa562a`.
+
+Absorbed by local rewrite:
+
+- `0cc3f723d` (`#11934`): the three built-in text-to-image Markdown templates now
+  pin Marked to `16.4.2` with Subresource Integrity and mask punctuation at the
+  end of bold labels before parsing. This preserves following text when Marked
+  parses bold labels such as `**Name:**value`.
+- `2c317f6f0` (previously reviewed): the plugin-card refactor's external-link
+  safety detail was adapted locally. Market social and repository links now set
+  `rel="noopener noreferrer"` when opening new tabs; the broader card redesign
+  remains deferred because its layout and theme tokens differ from this fork.
+
+Deferred after compatibility review:
+
+- `416c9d8bc` (`#11949`): the oversized fallback-provider and primary-error
+  handling changes span the upstream Agent runner and `astr_agent_runtime`.
+  This fork has a substantially different Core/Planner and execution boundary;
+  review requires mapping the fallback policy to the local provider-selection
+  path before adapting it.
+- `f63c52c7e` (`#11533`): no change was needed. The local tool runner already
+  filters handler arguments against the declared JSON Schema properties before
+  execution, including for tools that later pass through the local permission
+  check in `astr_agent_tool_exec`.
+- `523c7121d` (`#11802`): compaction identity reconciliation targets the
+  upstream `core/db/conversation.py` history model, which is absent here; the
+  fork stores conversation history through its own Conversation Manager and
+  interaction history pipeline.
+- `5022dd3d4` (`#11685`): Gemini 2.x cleanup includes removal of provider
+  configuration and generation behavior. This requires checking the fork's
+  current Gemini compatibility needs before removing public configuration.
+- `487e23d41` (`#11442`): inline title editing depends on the upstream
+  `ChatToolbarContext` and shared header store. This fork has no equivalent
+  toolbar and renders chat/project titles in separate surfaces, so the feature
+  needs a local interaction design before it can be adapted.
+- `153d3f119`: release version/changelog bookkeeping does not apply to this
+  partial behavior-selected intake.
+
+Validation for this follow-up:
+
+- No dedicated T2I template rendering test exists in this checkout. Reviewed all
+  three built-in parser entry points and their Marked configuration.
+- Dashboard `vue-tsc --noEmit` and `git diff --check` passed. No production build
+  was run for the external-link attribute change.

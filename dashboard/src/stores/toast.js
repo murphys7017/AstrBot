@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 
 export const useToastStore = defineStore('toast', () => {
   const queue = ref([])
+  let nextId = 0
   const current = computed(() => queue.value[0])
 
   function add({
@@ -14,6 +15,7 @@ export const useToastStore = defineStore('toast', () => {
     location = 'top center'
   }) {
     queue.value.push({
+      id: ++nextId,
       message,
       color,
       timeout,
