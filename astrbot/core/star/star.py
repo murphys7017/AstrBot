@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from astrbot.core.config import AstrBotConfig
 
@@ -12,6 +12,14 @@ star_map: dict[str, StarMetadata] = {}
 
 if TYPE_CHECKING:
     from . import Star
+
+
+class PluginContributor(TypedDict):
+    name: str
+    contact: NotRequired[dict[str, str]]
+
+
+PluginFunding = dict[str, str | list[str]]
 
 
 @dataclass
@@ -78,6 +86,9 @@ class StarMetadata:
 
     views: list[dict] = field(default_factory=list)
     """插件注册的 Views 元数据。"""
+
+    contributors: list[PluginContributor] = field(default_factory=list)
+    links: dict[str, str | PluginFunding] = field(default_factory=dict)
 
     @property
     def pages(self) -> list[dict]:

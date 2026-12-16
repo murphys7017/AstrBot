@@ -2363,3 +2363,35 @@ Validation:
   this intake.
 - Ruff passed for the T2I implementation and tests. Dashboard typecheck and
   final whitespace review were rerun for the complete working tree.
+
+## 2026-12-16 Plugin Details and Connection Diagnostics
+
+Reviewed upstream commits `695a9bd91` (`#11495`), `15385e0d6` (`#11855`),
+and `99ab2f914` (`#11599`) against `upstream/master` at `a3f2be5fc`.
+
+Absorbed by local rewrite:
+
+- `695a9bd91`: plugin metadata now accepts validated contributor contacts,
+  project links, and supported funding destinations. The installed-plugin
+  detail response exposes the fields, and the Dashboard renders contributors
+  and links in the existing details table. External project and funding links
+  require HTTPS; the local market and installed-plugin data paths are both
+  supported.
+- `15385e0d6`: connection failures report whether provider or environment
+  proxy settings are configured without printing proxy URLs, credentials, or
+  host details. Error text is passed through the existing secret redactor and
+  URL masking.
+- `99ab2f914`: the desktop password warning is dismissed only when the server
+  explicitly reports all password-warning flags as false; incomplete or
+  failed version responses do not clear warning state.
+
+Validation:
+
+- Dashboard `vue-tsc --noEmit` passed.
+- Network utility, plugin metadata parsing, and plugin detail API tests passed:
+  5, 1, and 1 passed respectively.
+- Ruff and Python compilation passed for the modified backend modules;
+  Dashboard production build and `git diff --check` passed. The font download
+  timed out and Vite used its configured fallback. Ruff format check still
+  reports pre-existing formatting differences in unrelated regions of three
+  touched files; no whole-file reformat was applied.

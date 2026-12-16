@@ -1,11 +1,14 @@
 """Network error handling utilities for providers."""
 
+import os
+import re
 import ssl
 from typing import Any
 
 import httpx
 
 from astrbot import logger
+from astrbot.core.utils.error_redaction import safe_error
 from astrbot.utils.http_ssl_common import build_ssl_context_with_certifi
 
 _SYSTEM_SSL_CTX = build_ssl_context_with_certifi(logger)
@@ -38,34 +41,34 @@ def log_connection_failure(
     error: Exception,
     proxy: str | None = None,
 ) -> None:
-    """Log a connection failure with proxy information.
-
-    If proxy is not provided, will fallback to check os.environ for
-    http_proxy/https_proxy environment variables.
+    """Log connection failures without exposing proxy URLs or credentials.
 
     Args:
         provider_label: The provider name for log prefix (e.g., "OpenAI", "Gemini")
         error: The exception that occurred
         proxy: The proxy address if configured, or None/empty string
     """
-    import os
-
-    error_type = type(error).__name__
-
-    # Fallback to environment proxy if not configured
-    effective_proxy = proxy
-    if not effective_proxy:
-        effective_proxy = os.environ.get(
-            "http_proxy", os.environ.get("https_proxy", "")
-        )
-
-    if effective_proxy:
-        logger.error(
-            f"[{provider_label}] 网络/代理连接失败 ({error_type})。"
-            f"代理地址: {effective_proxy}，错误: {error}"
-        )
+    context = ""
+    if proxy:
+        context = " [Provider proxy configured]"
     else:
-        logger.error(f"[{provider_label}] 网络连接失败 ({error_type})。错误: {error}")
+        variables = [
+            name
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+            if os.getenv(name) or os.getenv(name.lower())
+        ]
+        if variables:
+            context = f" [Proxy environment variables set: {', '.join(variables)}]"
+
+    detail = re.sub(
+        r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+",
+        "[REDACTED]",
+        safe_error("", error),
+    )
+    logger.error(
+        f"[{provider_label}] Network connection failed ({type(error).__name__}): "
+        f"{detail}{context}"
+    )
 
 
 def create_proxy_client(

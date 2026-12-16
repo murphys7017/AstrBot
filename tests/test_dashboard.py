@@ -509,6 +509,13 @@ async def test_plugin_get_stringifies_non_string_repo(
     registered_plugin_page: StarMetadata,
 ):
     registered_plugin_page.repo = 12345
+    registered_plugin_page.contributors = [
+        {
+            "name": "Alice",
+            "contact": {"email": "alice@example.org"},
+        }
+    ]
+    registered_plugin_page.links = {"homepage": "https://example.org/plugin"}
     test_client = app.test_client()
     response = await test_client.get("/api/plugin/get", headers=authenticated_header)
     assert response.status_code == 200
@@ -538,6 +545,8 @@ async def test_plugin_detail_stringifies_non_string_repo(
     assert data["data"]["repo"] == "12345"
     assert data["data"]["marketplace_name"] == PLUGIN_PAGE_DEMO_NAME.replace("_", "-")
     assert data["data"]["icon"] == "mdi-view-dashboard"
+    assert data["data"]["contributors"] == registered_plugin_page.contributors
+    assert data["data"]["links"] == registered_plugin_page.links
 
 
 @pytest.mark.asyncio

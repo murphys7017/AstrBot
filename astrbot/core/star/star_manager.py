@@ -52,7 +52,13 @@ from .command_management import sync_command_configs
 from .context import Context, plugin_owner_scope
 from .error_messages import format_plugin_error
 from .filter.permission import PermissionType, PermissionTypeFilter
-from .star import StarMetadata, star_map, star_registry
+from .star import (
+    PluginContributor,
+    PluginFunding,
+    StarMetadata,
+    star_map,
+    star_registry,
+)
 from .star_handler import EventType, star_handlers_registry
 from .updator import PluginUpdator
 
@@ -526,9 +532,74 @@ class PluginManager:
                 raise Exception(
                     "插件元数据信息不完整。name, desc, version, author 是必须的字段。",
                 )
+            contributors: list[PluginContributor] = []
+            raw_contributors = metadata.get("contributors")
+            if isinstance(raw_contributors, list):
+                for item in raw_contributors:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name")
+                    if not isinstance(name, str) or not name.strip():
+                        continue
+                    contributor: PluginContributor = {"name": name.strip()}
+                    raw_contact = item.get("contact")
+                    if isinstance(raw_contact, dict):
+                        contact = {
+                            key: value.strip()
+                            for key, value in raw_contact.items()
+                            if key in ("email", "homepage")
+                            and isinstance(value, str)
+                            and value.strip()
+                        }
+                        if contact:
+                            contributor["contact"] = contact
+                    contributors.append(contributor)
+
+            links: dict[str, str | PluginFunding] = {}
+            raw_links = metadata.get("links")
+            if isinstance(raw_links, dict):
+                links.update(
+                    {
+                        key: value.strip()
+                        for key, value in raw_links.items()
+                        if isinstance(key, str)
+                        and key in ("homepage", "issues", "documentation", "community")
+                        and isinstance(value, str)
+                        and value.strip()
+                    }
+                )
+                raw_funding = raw_links.get("funding")
+                if isinstance(raw_funding, dict):
+                    platforms = (
+                        "github",
+                        "afdian",
+                        "open_collective",
+                        "buy_me_a_coffee",
+                        "patreon",
+                        "ko_fi",
+                    )
+                    funding: PluginFunding = {
+                        key: value.strip()
+                        for key, value in raw_funding.items()
+                        if key in platforms and isinstance(value, str) and value.strip()
+                    }
+                    custom = raw_funding.get("custom")
+                    if isinstance(custom, list):
+                        valid_custom = [
+                            value.strip()
+                            for value in custom
+                            if isinstance(value, str) and value.strip()
+                        ]
+                        if valid_custom:
+                            funding["custom"] = valid_custom
+                    if funding:
+                        links["funding"] = funding
+
             metadata = StarMetadata(
                 name=metadata["name"],
                 author=metadata["author"],
+                contributors=contributors,
+                links=links,
                 desc=metadata["desc"],
                 short_desc=(
                     metadata["short_desc"]
@@ -1110,6 +1181,8 @@ class PluginManager:
                         if metadata_yaml:
                             metadata.name = metadata_yaml.name
                             metadata.author = metadata_yaml.author
+                            metadata.contributors = metadata_yaml.contributors
+                            metadata.links = metadata_yaml.links
                             metadata.desc = metadata_yaml.desc
                             metadata.short_desc = metadata_yaml.short_desc
                             metadata.version = metadata_yaml.version

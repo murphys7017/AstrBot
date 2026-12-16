@@ -145,6 +145,63 @@ const authorDisplay = computed(() => {
   return typeof author === "string" ? author.trim() : "";
 });
 
+const safeHttpsHref = (value) => {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
+};
+
+const contributorsDisplay = computed(() => {
+  const contributors =
+    props.plugin?.contributors || props.marketPlugin?.contributors;
+  if (!Array.isArray(contributors)) return [];
+  return contributors.flatMap((contributor) => {
+    const name = contributor?.name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const email =
+      typeof contributor.contact?.email === "string"
+        ? contributor.contact.email.trim()
+        : "";
+    return [{
+      name: name.trim(),
+      email,
+      emailHref: /^[^\s@]+@[^\s@]+$/.test(email)
+        ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+        : "",
+      homepageHref: safeHttpsHref(contributor.contact?.homepage),
+    }];
+  });
+});
+
+const fundingDisplay = computed(() => {
+  const links = props.plugin?.links || props.marketPlugin?.links;
+  const funding = links?.funding;
+  if (!funding || typeof funding !== "object" || Array.isArray(funding)) return [];
+  const labels = {
+    github: "GitHub Sponsors",
+    afdian: tm("detail.info.fundingAfdian"),
+    open_collective: "Open Collective",
+    buy_me_a_coffee: "Buy Me a Coffee",
+    patreon: "Patreon",
+    ko_fi: "Ko-fi",
+  };
+  const result = Object.entries(labels).flatMap(([key, label]) => {
+    const href = safeHttpsHref(funding[key]);
+    return href ? [{ label, href }] : [];
+  });
+  if (Array.isArray(funding.custom)) {
+    for (const value of funding.custom) {
+      const href = safeHttpsHref(value);
+      if (href) result.push({ label: new URL(href).hostname, href });
+    }
+  }
+  return result;
+});
+
 const categoryDisplay = computed(() => {
   const rawCategory = props.plugin.category || props.marketPlugin?.category || "";
   const category = String(rawCategory || "").trim();
@@ -236,7 +293,13 @@ const supportPlatformsDisplay = computed(() => {
 const infoRows = computed(() => {
   const rows = [
     { label: tm("detail.info.version"), value: versionDisplay.value, optional: true },
-    { label: tm("detail.info.author"), value: authorDisplay.value },
+    contributorsDisplay.value.length
+      ? {
+          label: tm("detail.info.contributors"),
+          value: contributorsDisplay.value,
+          kind: "contributors",
+        }
+      : { label: tm("detail.info.author"), value: authorDisplay.value },
     { label: tm("detail.info.category"), value: categoryDisplay.value, optional: true },
     { label: tm("detail.info.stars"), value: starsDisplay.value, optional: true },
     {
@@ -274,6 +337,25 @@ const infoRows = computed(() => {
       optional: true,
     },
   ];
+
+  const projectLinks = props.plugin?.links || props.marketPlugin?.links || {};
+  const linkLabels = {
+    homepage: tm("detail.info.pluginHomepage"),
+    issues: tm("detail.info.issues"),
+    documentation: tm("detail.info.documentation"),
+    community: tm("detail.info.community"),
+  };
+  for (const [key, label] of Object.entries(linkLabels)) {
+    const href = safeHttpsHref(projectLinks[key]);
+    if (href) rows.push({ label, value: href, href });
+  }
+  if (fundingDisplay.value.length) {
+    rows.push({
+      label: tm("detail.info.funding"),
+      value: fundingDisplay.value,
+      kind: "funding",
+    });
+  }
 
   return rows.filter(
     (row) => !row.optional || (Array.isArray(row.value) ? row.value.length > 0 : row.value),
@@ -842,6 +924,28 @@ onBeforeUnmount(() => {
                 >
                   {{ row.actionText }}
                 </v-btn>
+                <ul
+                  v-else-if="row.kind === 'contributors'"
+                  class="detail-contributors"
+                >
+                  <li v-for="(contributor, index) in row.value" :key="index">
+                    <span>{{ contributor.name }}</span>
+                    <a
+                      v-if="contributor.emailHref"
+                      :href="contributor.emailHref"
+                    >
+                      {{ contributor.email }}
+                    </a>
+                    <a
+                      v-if="contributor.homepageHref"
+                      :href="contributor.homepageHref"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    >
+                      {{ contributor.homepageHref }}
+                    </a>
+                  </li>
+                </ul>
                 <div v-else-if="row.kind === 'tags'" class="detail-tags">
                   <v-chip
                     v-for="tag in row.value"
@@ -856,6 +960,26 @@ onBeforeUnmount(() => {
                 </div>
                 <div v-else-if="row.kind === 'platforms'" class="detail-tags">
                   <PluginPlatformChip :platforms="row.value" />
+                </div>
+                <div
+                  v-else-if="row.kind === 'funding'"
+                  class="d-flex flex-wrap ga-3"
+                >
+                  <a
+                    v-for="(link, index) in row.value"
+                    :key="index"
+                    :href="link.href"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    class="detail-link"
+                  >
+                    {{ link.label }}
+                    <v-icon
+                      icon="mdi-open-in-new"
+                      size="16"
+                      aria-hidden="true"
+                    />
+                  </a>
                 </div>
                 <button
                   v-else-if="row.href"
@@ -1061,6 +1185,17 @@ onBeforeUnmount(() => {
   color: rgba(var(--v-theme-on-surface), 0.62);
   font-weight: 600;
   width: 200px;
+}
+
+.detail-contributors {
+  list-style: none;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+
+.detail-contributors a {
+  color: rgb(var(--v-theme-primary));
+  margin-inline-start: 8px;
 }
 
 .detail-handler-table :deep(table) {

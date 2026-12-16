@@ -65,3 +65,29 @@ def test_is_connection_error_finds_network_error_in_cause_chain():
     error.__cause__ = OSError("socket closed")
 
     assert network_utils.is_connection_error(error) is True
+
+
+def test_connection_failure_redacts_proxy_urls_and_reports_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr(network_utils.logger, "error", messages.append)
+    monkeypatch.setenv("http_proxy", "http://alice:secret@proxy.example:8080")
+    monkeypatch.setenv("no_proxy", "api.example")
+
+    network_utils.log_connection_failure(
+        "Demo", OSError("connection to http://proxy.example:8080 failed")
+    )
+    network_utils.log_connection_failure(
+        "Demo",
+        OSError("connection failed"),
+        "http://alice:secret@proxy.example:8080",
+    )
+
+    assert "HTTP_PROXY" in messages[0] and "NO_PROXY" in messages[0]
+    assert "Provider proxy configured" in messages[1]
+    assert "connection" in messages[0].lower()
+    assert all(
+        secret not in "\n".join(messages)
+        for secret in ("alice", "secret", "proxy.example", "8080", "api.example")
+    )
