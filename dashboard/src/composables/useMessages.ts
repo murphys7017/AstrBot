@@ -7,6 +7,8 @@ export type TransportMode = "sse" | "websocket";
 export interface MessagePart {
   type: string;
   text?: string;
+  code?: string;
+  message?: string;
   think?: string;
   message_id?: string | number;
   selected_text?: string;
@@ -582,7 +584,7 @@ export function useMessages(options: UseMessagesOptions) {
       });
     } catch (error) {
       if (!abort.signal.aborted) {
-        appendPlain(botRecord, `\n\n${String((error as Error)?.message || error)}`);
+        appendError(botRecord, error, "connection_error");
         console.error("Regenerate failed:", error);
       }
     } finally {
@@ -685,7 +687,7 @@ export function useMessages(options: UseMessagesOptions) {
       })
       .catch((error) => {
         if (abort.signal.aborted) return;
-        appendPlain(botRecord, `\n\n${String(error?.message || error)}`);
+        appendError(botRecord, error, "connection_error");
         console.error("SSE chat failed:", error);
       })
       .finally(async () => {
@@ -744,7 +746,7 @@ export function useMessages(options: UseMessagesOptions) {
       }
     };
     ws.onerror = () => {
-      appendPlain(botRecord, "\n\nWebSocket connection failed.");
+      appendError(botRecord, "WebSocket connection failed.", "connection_error");
     };
     ws.onclose = async () => {
       delete activeConnections[sessionId];
@@ -793,7 +795,7 @@ export function useMessages(options: UseMessagesOptions) {
     }
     if (msgType === "error") {
       markMessageStarted(botRecord);
-      appendPlain(botRecord, `\n\n${String(data)}`);
+      appendError(botRecord, data, normalized.code || "agent_error");
       return;
     }
     if (msgType === "complete" || msgType === "break") {
@@ -1150,6 +1152,22 @@ export function appendPlain(record: ChatRecord, text: string, append = true) {
     content.message.push(last);
   }
   last.text = append ? `${last.text || ""}${text}` : text;
+}
+
+export function appendError(record: ChatRecord, error: unknown, fallbackCode = "agent_error") {
+  markMessageStarted(record);
+  const payload =
+    error && typeof error === "object"
+      ? (error as { code?: unknown; message?: unknown })
+      : undefined;
+  record.content.message.push({
+    type: "error",
+    code: typeof payload?.code === "string" ? payload.code : fallbackCode,
+    message:
+      typeof payload?.message === "string"
+        ? payload.message
+        : String(error ?? ""),
+  });
 }
 
 export function appendReasoningPart(record: ChatRecord, text: string) {

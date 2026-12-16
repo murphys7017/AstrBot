@@ -2000,6 +2000,42 @@ async def test_do_update(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("launcher_variable", ["ASTRBOT_CLI", "ASTRBOT_LAUNCHER"])
+async def test_do_update_reports_cli_upgrade_guidance(
+    app: Quart,
+    authenticated_header: dict,
+    launcher_variable: str,
+    monkeypatch,
+):
+    test_client = app.test_client()
+    monkeypatch.setenv(launcher_variable, "1")
+    monkeypatch.setattr(
+        "astrbot.dashboard.services.update_service.download_dashboard",
+        pytest.fail,
+    )
+
+    response = await test_client.post(
+        "/api/update/do",
+        headers=authenticated_header,
+        json={"version": "v3.4.0", "progress_id": "cli-progress"},
+    )
+    data = await response.get_json()
+
+    assert data["status"] == "error"
+    assert data["error_code"] == "cli_update_required"
+    assert "uv tool upgrade astrbot" in data["message"]
+    assert "python -m pip install --upgrade astrbot" in data["message"]
+
+    progress_response = await test_client.get(
+        "/api/update/progress?id=cli-progress",
+        headers=authenticated_header,
+    )
+    progress = (await progress_response.get_json())["data"]
+    assert progress["status"] == "error"
+    assert progress["error_code"] == "cli_update_required"
+
+
+@pytest.mark.asyncio
 async def test_do_update_rejects_desktop_managed_backend(
     app: Quart,
     authenticated_header: dict,

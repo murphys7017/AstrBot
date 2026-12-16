@@ -24,6 +24,9 @@
     <template v-else-if="itemMeta?._special === 'select_provider_embedding'">
       <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'embedding'" />
     </template>
+    <template v-else-if="itemMeta?._special === 'select_provider_rerank'">
+      <ProviderSelector :model-value="modelValue" @update:model-value="emitUpdate" :provider-type="'rerank'" />
+    </template>
     <template v-else-if="itemMeta?._special === 'select_providers'">
       <ProviderSelector
         :model-value="modelValue"

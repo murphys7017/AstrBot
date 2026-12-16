@@ -189,6 +189,25 @@
     "sendMessageFailed": "发送消息失败，请重试",
     "createSessionFailed": "创建会话失败，请刷新页面重试"
   },
+  "executionError": {
+    "noModel": {
+      "title": "尚无可用的对话模型",
+      "description": "配置并启用一个模型后，即可开始聊天。"
+    },
+    "modelConfiguration": {
+      "title": "当前模型不可用",
+      "description": "请检查模型配置，或选择其他可用的对话模型。"
+    },
+    "connection": {
+      "title": "连接出现问题",
+      "description": "请检查网络连接，稍后重新尝试。"
+    },
+    "generic": {
+      "title": "这次回复未能完成",
+      "description": "稍后重试，或展开详情查看原因。"
+    },
+    "details": "查看详情"
+  },
   "batch": {
     "selected": "已选择 {count} 个",
     "confirmDelete": "确定要删除 {count} 个对话吗？此操作无法撤销。",

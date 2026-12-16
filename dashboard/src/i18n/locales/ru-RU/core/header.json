@@ -28,7 +28,9 @@
             "successReady": "Обновление успешно",
             "autoReloadIn": "Автоматическое обновление через {seconds} с",
             "reloadNow": "Обновить сейчас",
-            "failed": "Ошибка обновления"
+            "failed": "Ошибка обновления",
+            "cliUpdateRequired": "AstrBot запущен через CLI или лаунчер, поэтому обновление из WebUI недоступно. Для установки через uv tool выполните uv tool upgrade astrbot. Для установки через pip выполните python -m pip install --upgrade astrbot в исходном окружении Python, затем перезапустите AstrBot.",
+            "cliUpdateGuide": "Руководство по обновлению AstrBot"
         },
         "tabs": {
             "release": "😊 Релиз"

@@ -1,4 +1,5 @@
 import asyncio
+import os
 import tempfile
 import traceback
 import uuid
@@ -211,6 +212,22 @@ class UpdateService(DashboardService):
             proxy = proxy.removesuffix("/")
 
         self._init_update_progress(progress_id, version)
+        if os.environ.get("ASTRBOT_CLI") or os.environ.get("ASTRBOT_LAUNCHER"):
+            message = (
+                "AstrBot was started via the CLI or launcher and cannot be updated "
+                "from the WebUI. For a uv tool install, run `uv tool upgrade astrbot`. "
+                "For a pip install, run `python -m pip install --upgrade astrbot` in "
+                "the original Python environment, then restart AstrBot."
+            )
+            self.update_progress[progress_id].update(
+                status="error",
+                error_code="cli_update_required",
+                message=message,
+            )
+            response = Response().error(message).__dict__
+            response["error_code"] = "cli_update_required"
+            return response
+
         update_temp_parent = Path(get_astrbot_temp_path()) / "updates"
         try:
             if update_temp_parent.is_symlink():

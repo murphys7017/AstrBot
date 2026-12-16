@@ -64,6 +64,7 @@ interface UpdateProgress {
   stage: string;
   version: string;
   message: string;
+  error_code?: string;
   overall_percent: number;
   stages: Record<string, UpdateStageProgress>;
 }
@@ -699,7 +700,13 @@ function switchVersion(version: string) {
       updateStatus.value = res.data.message;
       updateProgress.value = {
         ...updateProgress.value,
-        status: res.data.status === "ok" ? "success" : updateProgress.value.status,
+        status:
+          res.data.status === "ok"
+            ? "success"
+            : res.data.error_code
+              ? "error"
+              : updateProgress.value.status,
+        error_code: res.data.error_code,
         message: res.data.message,
         overall_percent:
           res.data.status === "ok" ? 100 : updateProgress.value.overall_percent,
@@ -720,6 +727,7 @@ function switchVersion(version: string) {
       updateProgress.value = {
         ...updateProgress.value,
         status: "error",
+        error_code: err?.response?.data?.error_code,
         message:
           err?.response?.data?.message ||
           err?.message ||
@@ -899,6 +907,11 @@ const languages = computed(() =>
   })),
 );
 const currentLocale = computed(() => locale.value);
+const cliUpdateGuideUrl = computed(() =>
+  currentLocale.value === "zh-CN"
+    ? "https://docs.astrbot.app/deploy/update#package"
+    : "https://docs.astrbot.app/en/deploy/update#package",
+);
 const changeLanguage = async (langCode: string) => {
   await switchLanguage(langCode as Locale);
   mainMenuOpen.value = false;
@@ -1246,8 +1259,21 @@ onMounted(async () => {
                 <div class="update-progress-heading">
                   <div>
                     <div class="text-subtitle-1 font-weight-medium">
-                      {{ updateProgress.message || updateStatus }}
+                      {{
+                        updateProgress.error_code === "cli_update_required"
+                          ? t("core.header.updateDialog.progress.cliUpdateRequired")
+                          : updateProgress.message || updateStatus
+                      }}
                     </div>
+                    <a
+                      v-if="updateProgress.error_code === 'cli_update_required'"
+                      :href="cliUpdateGuideUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary"
+                    >
+                      {{ t("core.header.updateDialog.progress.cliUpdateGuide") }}
+                    </a>
                     <div class="text-caption text-medium-emphasis">
                       {{ t("core.header.updateDialog.progress.target") }}
                       {{ updateProgress.version || "latest" }}

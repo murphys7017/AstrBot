@@ -186,6 +186,27 @@
                       :is-streaming="isMessageStreaming(msg, msgIndex)"
                     />
 
+                    <div
+                      v-else-if="part.type === 'error'"
+                      class="chat-error-card"
+                      role="status"
+                    >
+                      <v-icon
+                        class="chat-error-icon"
+                        icon="mdi-alert-circle-outline"
+                        size="19"
+                        aria-hidden="true"
+                      />
+                      <div class="chat-error-content">
+                        <strong>{{ tm(`executionError.${errorCategory(part)}.title`) }}</strong>
+                        <p>{{ tm(`executionError.${errorCategory(part)}.description`) }}</p>
+                        <details v-if="part.message" class="chat-error-details">
+                          <summary>{{ tm("executionError.details") }}</summary>
+                          <pre>{{ part.message }}</pre>
+                        </details>
+                      </div>
+                    </div>
+
                     <button
                       v-else-if="part.type === 'image'"
                       class="image-part"
@@ -499,6 +520,19 @@ function messageParts(message: ChatRecord): MessagePart[] {
   if (Array.isArray(parts)) return parts;
   if (typeof parts === "string") return [{ type: "plain", text: parts }];
   return [];
+}
+
+function errorCategory(part: MessagePart) {
+  if (part.code === "noProvider") return "noModel";
+  if (
+    ["providerNotFound", "invalidProviderType", "invalidSessionProviderType", "blockedProvider"].includes(
+      part.code || "",
+    )
+  ) {
+    return "modelConfiguration";
+  }
+  if (part.code === "connection_error") return "connection";
+  return "generic";
 }
 
 function isAttachmentPart(part: MessagePart) {
@@ -1081,6 +1115,60 @@ function formatDuration(seconds: number) {
   background: rgba(var(--v-theme-on-surface), 0.06);
   font-size: 13px;
   line-height: 1.5;
+}
+
+.chat-error-card {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  max-width: 520px;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid rgba(var(--v-theme-error), 0.22);
+  border-radius: 6px;
+  background: rgba(var(--v-theme-error), 0.06);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.chat-error-icon {
+  flex: 0 0 auto;
+  color: rgb(var(--v-theme-error));
+}
+
+.chat-error-content {
+  min-width: 0;
+}
+
+.chat-error-content strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.chat-error-content p {
+  margin: 4px 0 0;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.chat-error-details {
+  margin-top: 8px;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  font-size: 12px;
+}
+
+.chat-error-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.chat-error-details pre {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  font-size: 12px;
 }
 
 .reply-quote {

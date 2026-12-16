@@ -189,6 +189,25 @@
     "sendMessageFailed": "Failed to send message, please try again",
     "createSessionFailed": "Failed to create session, please refresh the page"
   },
+  "executionError": {
+    "noModel": {
+      "title": "No chat model is available",
+      "description": "Configure and enable a model to start chatting."
+    },
+    "modelConfiguration": {
+      "title": "The selected model is unavailable",
+      "description": "Check its configuration or select another chat model."
+    },
+    "connection": {
+      "title": "Connection problem",
+      "description": "Check your network connection and try again."
+    },
+    "generic": {
+      "title": "The response could not be completed",
+      "description": "Try again later or expand the details to see the cause."
+    },
+    "details": "Show details"
+  },
   "batch": {
     "selected": "{count} selected",
     "confirmDelete": "Are you sure you want to delete {count} conversation(s)? This action cannot be undone.",

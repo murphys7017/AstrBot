@@ -62,6 +62,7 @@ import { nextTick, ref, watch } from "vue";
 import axios from "axios";
 import { isComposingEnter } from "@/utils/imeInput.mjs";
 import {
+  appendError,
   appendPlain,
   appendReasoningPart,
   extractReasoningText,
@@ -187,10 +188,7 @@ async function send() {
       scrollToBottom();
     });
   } catch (error) {
-    appendPlain(
-      threadBotRecord,
-      `\n\n${String((error as Error)?.message || error)}`,
-    );
+    appendError(threadBotRecord, error, "connection_error");
     console.error("Failed to send thread message:", error);
   } finally {
     sending.value = false;
@@ -302,7 +300,7 @@ function processPayload(botRecord: ChatRecord, userRecord: ChatRecord, payload: 
 
   if (type === "error") {
     markMessageStarted(botRecord);
-    appendPlain(botRecord, `\n\n${String(data)}`);
+    appendError(botRecord, data, normalized.code || "agent_error");
     return;
   }
 

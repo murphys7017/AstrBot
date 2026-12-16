@@ -2420,3 +2420,99 @@ Validation:
   instance IDs, telemetry opt-out, and payload separation.
 - The statistics API check passed. Python compilation, scoped Ruff checks,
   Dashboard typecheck, and `git diff --check` passed.
+
+## 2026-12-16 Dashboard Follow-up Review
+
+Reviewed official Dashboard commits through `upstream/master` at `a3f2be5fc`.
+The remote was successfully refreshed on 2026-12-16.
+
+Already equivalent locally:
+
+- `9a3027ea0` (`#11592`): marketplace category counts are computed from the
+  searched result set; this is already included in the local extension-page
+  absorption.
+- `a00a06e7b` (`#11806`): the plugin configuration dialog resolves the plugin's
+  localized display name and uses it in the title.
+- `75a617640` (`#11887`): the plugin sidebar already lists every page in the
+  flat navigation mode.
+- `1099c423e` (`#11937`): the local chat collapses reasoning-only blocks;
+  images are rendered in separate content blocks and remain visible outside
+  the collapsed reasoning area.
+- `0b96237c7` (`#11436`): the local image preview close handler already hides
+  the overlay without clearing its URL during the close transition.
+
+Not applicable or deferred:
+
+- `aac979eb3` (`#11914`): this fix targets a mobile chip navigation in Settings;
+  the local Settings page has no corresponding section navigation.
+- `22763704a` (`#11788`): this rounds custom plugin-view image icons, while the
+  local sidebar does not render plugin-provided image icons.
+- `86f8cce68` (`#11781`): the advanced model configuration redesign changes
+  inline template fields, modal editing, validation, and saved-value behavior
+  in `ObjectEditor`. Defer until its local provider schema and edit/save
+  behavior can be reviewed as a dedicated compatibility change.
+- `2c317f6f0` (`#11891`): the marketplace card and plugin-detail redesign is a
+  broad layout replacement. Defer the visual redesign for a focused comparison
+  against the local extension workflows and theme tokens.
+
+Validation:
+
+- Compared the relevant upstream diffs with the local Settings, provider,
+  extension, and sidebar implementations.
+- Dashboard typecheck and the focused extension preference and plugin sidebar
+  tests passed: 8 passed.
+- No application code changes were needed. The existing working-tree changes
+  in prompt/provider files and `debug.log` remain untouched.
+
+## 2026-12-16 CLI Upgrade Guidance
+
+Adapted upstream `570ae49f0` (`#11621`) to the local update service and version
+dialog. The backend now detects both `ASTRBOT_CLI` and `ASTRBOT_LAUNCHER`
+before starting downloads, records the stable `cli_update_required` progress
+error code, and returns it with the update response. The Dashboard displays
+localized CLI/launcher upgrade instructions and links to the package upgrade
+guide. This follows the local updater's support for both launcher environment
+markers.
+
+Validation:
+
+- The focused dashboard API test passed for both environment markers and
+  confirmed the structured error reaches the response and progress endpoint
+  before downloads start: 2 passed.
+- Dashboard `vue-tsc --noEmit`, backend Ruff checks, update-service format
+  check, locale JSON parsing, and scoped `git diff --check` passed.
+- The frontend handles the structured code in both the polled progress update
+  and the immediate HTTP 200 business-error response.
+- The full dashboard test file has one pre-existing Ruff formatting difference
+  in an unrelated plugin-view test; it was left untouched.
+
+## 2026-12-16 Chat Error Presentation and Provider Config
+
+Adapted upstream `e170404d6` (`#11259`) to the local Dashboard chat
+architecture. Stream and request failures now remain structured message parts,
+preserving an available error code and the original detail text. The main chat,
+standalone chat, and thread chat render localized error cards with expandable
+details; older plain-text history remains unchanged.
+
+Also adapted the rerank selector case from `6f33e05f4` (`#11681`). Plugin
+configuration metadata can now use `select_provider_rerank`, backed by the
+existing local provider selector and rerank provider API.
+
+Already equivalent locally:
+
+- `a084409cf` (`#11486`): installed plugins with updates are already ordered
+  ahead of other plugins, with user pin order preserved within each group.
+
+Not absorbed:
+
+- The `select_provider_decision` option from `#11681` depends on a decision
+  provider type that this fork does not expose through its provider APIs.
+- The `#11891` marketplace card and plugin-detail redesign was reviewed. The
+  local detail view already supports contributor/funding links and capability
+  inventory, and replacing its page with the upstream template would discard
+  those local workflows. Its card/layout work needs a focused adaptation.
+
+Validation:
+
+- Dashboard `vue-tsc --noEmit` passed after the error-card changes.
+- `git diff --check` passed for the edited frontend files.
