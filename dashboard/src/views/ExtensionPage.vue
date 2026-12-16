@@ -42,6 +42,10 @@ const {
   snack_show,
   snack_success,
   configDialog,
+  configLoading,
+  configLoadError,
+  configSubmitting,
+  canSaveConfig,
   extension_config,
   pluginMarketData,
   loadingDialog,
@@ -388,8 +392,16 @@ const installDialogPluginLogo = computed(() => {
         tm("dialogs.config.title")
       }}</v-card-title>
       <v-card-text>
+        <v-progress-linear
+          v-if="configLoading"
+          indeterminate
+          color="primary"
+        />
+        <p v-else-if="configLoadError" class="text-error" role="alert">
+          {{ configLoadError }}
+        </p>
         <AstrBotConfig
-          v-if="extension_config.metadata"
+          v-else-if="extension_config.metadata"
           :metadata="extension_config.metadata"
           :iterable="extension_config.config"
           :metadataKey="curr_namespace"
@@ -397,13 +409,21 @@ const installDialogPluginLogo = computed(() => {
           :pluginI18n="extension_config.i18n"
           enable-default-reset
         />
-        <p v-else>{{ tm("dialogs.config.noConfig") }}</p>
+        <p v-else-if="!configLoading && !configLoadError">
+          {{ tm("dialogs.config.noConfig") }}
+        </p>
       </v-card-text>
       <v-card-actions>
         <v-spacer></v-spacer>
-        <v-btn color="blue-darken-1" variant="text" @click="updateConfig">{{
-          tm("buttons.saveAndClose")
-        }}</v-btn>
+        <v-btn
+          color="blue-darken-1"
+          variant="text"
+          :loading="configSubmitting"
+          :disabled="!canSaveConfig"
+          @click="updateConfig"
+        >
+          {{ tm("buttons.saveAndClose") }}
+        </v-btn>
         <v-btn
           color="blue-darken-1"
           variant="text"

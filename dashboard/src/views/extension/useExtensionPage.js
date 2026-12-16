@@ -96,11 +96,23 @@ export const useExtensionPage = () => {
   const snack_show = ref(false);
   const snack_success = ref("success");
   const configDialog = ref(false);
+  const configLoading = ref(false);
+  const configLoadError = ref("");
+  const configSubmitting = ref(false);
+  let configLoadGeneration = 0;
   const extension_config = reactive({
-    metadata: {},
+    metadata: null,
     config: {},
     i18n: {},
   });
+  const canSaveConfig = computed(
+    () =>
+      configDialog.value &&
+      !configLoading.value &&
+      !configLoadError.value &&
+      !!extension_config.metadata &&
+      !configSubmitting.value,
+  );
   const pluginMarketData = ref([]);
   const loadingDialog = reactive({
     show: false,
@@ -255,10 +267,19 @@ export const useExtensionPage = () => {
     return categories;
   });
 
+  const searchedMarketPlugins = computed(() => {
+    const query = buildSearchQuery(debouncedMarketSearch.value);
+    if (!query) return pluginMarketData.value;
+    return pluginMarketData.value.filter((plugin) =>
+      matchesPluginSearch(plugin, query),
+    );
+  });
+
   const marketCategoryCounts = computed(() => {
-    const counts = { all: pluginMarketData.value.length };
-    for (const [categoryKey, categoryData] of marketCategoryMeta.value.entries()) {
-      counts[categoryKey] = categoryData.count;
+    const counts = { all: searchedMarketPlugins.value.length };
+    for (const plugin of searchedMarketPlugins.value) {
+      const categoryKey = normalizeMarketCategory(plugin?.category);
+      counts[categoryKey] = (counts[categoryKey] || 0) + 1;
     }
     return counts;
   });
@@ -276,7 +297,7 @@ export const useExtensionPage = () => {
       items.push({
         value: categoryKey,
         label: getMarketCategoryLabel(categoryKey, categoryData.rawLabel),
-        count: categoryData.count,
+        count: marketCategoryCounts.value[categoryKey] || 0,
       });
     }
 
@@ -333,25 +354,12 @@ export const useExtensionPage = () => {
   
   // 过滤后的插件市场数据（带搜索）
   const filteredMarketPlugins = computed(() => {
-    const query = buildSearchQuery(debouncedMarketSearch.value);
     const targetCategory = normalizeMarketCategory(marketCategoryFilter.value);
     const shouldFilterByCategory = marketCategoryFilter.value !== "all";
-    if (!query) {
-      if (!shouldFilterByCategory) {
-        return pluginMarketData.value;
-      }
-      return pluginMarketData.value.filter(
-        (plugin) => normalizeMarketCategory(plugin?.category) === targetCategory,
-      );
-    }
-
-    return pluginMarketData.value.filter((plugin) => {
-      const matchesSearch = matchesPluginSearch(plugin, query);
-      const matchesCategory = shouldFilterByCategory
-        ? normalizeMarketCategory(plugin?.category) === targetCategory
-        : true;
-      return matchesSearch && matchesCategory;
-    });
+    if (!shouldFilterByCategory) return searchedMarketPlugins.value;
+    return searchedMarketPlugins.value.filter(
+      (plugin) => normalizeMarketCategory(plugin?.category) === targetCategory,
+    );
   });
   
   // 所有插件列表，推荐插件排在前面
@@ -881,22 +889,44 @@ export const useExtensionPage = () => {
   };
   
   const openExtensionConfig = async (extension_name) => {
+    if (configSubmitting.value) return;
+    const generation = ++configLoadGeneration;
+    configLoading.value = true;
+    configLoadError.value = "";
     curr_namespace.value = extension_name;
     currentConfigPlugin.value = extension_name;
+    extension_config.metadata = null;
+    extension_config.config = {};
+    extension_config.i18n = {};
     configDialog.value = true;
     try {
       const res = await axios.get(
         "/api/config/get?plugin_name=" + extension_name,
       );
+      if (generation !== configLoadGeneration || !configDialog.value) return;
+      if (res.data.status !== "ok") {
+        configLoadError.value =
+          res.data.message || tm("messages.operationFailed");
+        return;
+      }
       extension_config.metadata = res.data.data.metadata;
       extension_config.config = res.data.data.config;
       extension_config.i18n = res.data.data.i18n || {};
     } catch (err) {
-      toast(err, "error");
+      if (generation === configLoadGeneration && configDialog.value) {
+        configLoadError.value = resolveErrorMessage(
+          err,
+          tm("messages.operationFailed"),
+        );
+      }
+    } finally {
+      if (generation === configLoadGeneration) configLoading.value = false;
     }
   };
   
   const updateConfig = async () => {
+    if (!canSaveConfig.value) return;
+    configSubmitting.value = true;
     try {
       const res = await axios.post(
         "/api/config/plugin/update?plugin_name=" + curr_namespace.value,
@@ -909,12 +939,14 @@ export const useExtensionPage = () => {
       }
       configDialog.value = false;
       currentConfigPlugin.value = "";
-      extension_config.metadata = {};
+      extension_config.metadata = null;
       extension_config.config = {};
       extension_config.i18n = {};
       getExtensions();
     } catch (err) {
       toast(err, "error");
+    } finally {
+      configSubmitting.value = false;
     }
   };
   
@@ -1638,6 +1670,10 @@ export const useExtensionPage = () => {
     snack_show,
     snack_success,
     configDialog,
+    configLoading,
+    configLoadError,
+    configSubmitting,
+    canSaveConfig,
     extension_config,
     pluginMarketData,
     loadingDialog,

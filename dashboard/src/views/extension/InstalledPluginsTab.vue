@@ -184,6 +184,9 @@ const pinnedExtensionOrder = computed(() => {
 const sortedInstalledPlugins = computed(() => {
   const order = pinnedExtensionOrder.value;
   return [...filteredPlugins.value].sort((a, b) => {
+    const updateDiff = Number(!a?.has_update) - Number(!b?.has_update);
+    if (updateDiff !== 0) return updateDiff;
+
     const aIndex = order.has(a?.name) ? order.get(a.name) : Number.POSITIVE_INFINITY;
     const bIndex = order.has(b?.name) ? order.get(b.name) : Number.POSITIVE_INFINITY;
 
