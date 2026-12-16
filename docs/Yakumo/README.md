@@ -88,6 +88,7 @@ Collector 负责收集事实，Projection 决定 Personal Response Plan、Planne
 当前事实：
 
 - `current-state.md`
+- `dev/architecture-audit-2026-12-16.md`
 - `消息处理流程详解.md`
 - `modules/*`
 - `dev/render-engine-implementation-spec.md`
@@ -107,6 +108,7 @@ Collector 负责收集事实，Projection 决定 Personal Response Plan、Planne
 未排期方案
 
 - `dev/sub-astrbot-distributed-node-plan.md` 记录 SubAstrBot 主从节点与官方插件分发计划，尚未排期或实施。
+- `dev/whole-project-architecture-review-and-simplification-plan.md` 记录全仓架构审阅、冗余审计和分阶段精简的拟议处理方案；不代表其中架构变更已经批准。
 
 Memory 子系统：
 

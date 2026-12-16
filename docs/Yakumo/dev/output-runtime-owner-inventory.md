@@ -1,6 +1,6 @@
 # Output Runtime Owner Inventory
 
-更新时间：2026-09-19
+更新时间：2026-12-16
 
 本清单是 Output Runtime 收口前的事实盘点。目标是区分“用户可见输出的规范事实”、
 “插件/平台投递过程状态”和“诊断兼容投影”，避免把所有状态都继续写进
@@ -154,3 +154,14 @@ receipt。Controller 汇总各 segment 的 text/audio/motion 终止结果、writ
 新增测试覆盖成功、部分资源取消、写失败及无 payload 的 motion。Scoped Ruff、compileall
 和 diff 检查通过。尚未重启服务或做真实平台验收，未拆分 Controller，也未移除 Event
 兼容拦截。
+
+## 2026-12-16 架构审阅校准
+
+上文早期关于“先建立 receipt/identity 表”的结论已由 2026-10-24 及 2026-10-28 的后续记录
+更新。当前源码存在 turn-owned receipt，Controller 的普通消息和流式边界使用对应 helper。
+本轮源码检索确认 `output_delivery_receipts` 定义在 `turn_state.py`，投递开始/完成记录由
+`output_controller.py` 多条路径写入，Personal Runtime 消费这些回执形成完成反馈。
+
+当前审计应核对各输出来源、插件 Artifact/Delayed Delivery 与真实平台 adapter 是否遵守既有
+identity、失败透传和完成语义；不再把 receipt 契约缺失列为已证实问题，也不预设新增平行
+receipt。未完成真实平台验收的部分继续标为未验证。

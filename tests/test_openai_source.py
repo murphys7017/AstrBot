@@ -50,6 +50,12 @@ def _make_provider(overrides: dict | None = None) -> ProviderOpenAIOfficial:
     )
 
 
+def test_normalize_content_keeps_invalid_python_literal_text():
+    content = "[ {{'nested': 'mapping'}} ]"
+
+    assert ProviderOpenAIOfficial._normalize_content(content) == content
+
+
 def _make_recovery_state(
     provider: ProviderOpenAIOfficial,
     payloads: dict,

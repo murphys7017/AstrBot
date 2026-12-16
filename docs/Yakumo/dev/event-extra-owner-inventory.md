@@ -102,3 +102,18 @@ Native factory 将在消费规范 ContextPack、CoreExecutionSpec 和能力快�
 - Hook 能看到它所属 lifecycle 的请求，Hook 返回后原值正确恢复；
 - Core `CoreExecutionSpec -> ProviderRequest -> Runner` 的 identity 可由 trace 还原；
 - 失败、取消、fallback 不会重放或误用另一执行面的 ProviderRequest。
+
+## 7. 2026-12-16 架构审阅校准
+
+本文更新时间和主体内容记录的是 2026-09-19 的迁移基线。后续 typed owner 迁移及兼容投影的
+进展以 `current-state.md` 和当前源码为准；本节不把旧清单视作完整的现状统计。
+
+本轮源码抽查确认 ProviderRequest 仍有三类不同语义：Main Agent 规范请求、Agent lifecycle
+Hook 临时暴露、插件 delegated request 交接。三者不可合并为一个 turn 字段。静态检索在
+`astrbot/core/interaction`、`pipeline`、`prompt` 和 `astr_main_agent.py` 范围找到 273 处
+`get_extra()`/`extra[...]` 命中；该数字包含重复读写、协议字段和兼容访问，不等于 273 个
+独立 key，也不覆盖插件及反射/配置驱动入口，因此不能作为删除量或全仓字段总数。
+
+下一轮应按实际 key 做读、写、动态消费者和公开兼容面清单，并优先审计
+`provider_request` 的三条交接路径。删除或改变任何插件可见 extra key 前，需核实外部插件
+消费者与兼容策略。

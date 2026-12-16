@@ -750,7 +750,7 @@ class ProviderAnthropic(Provider):
             getattr(completion, "stop_reason", None),
         )
 
-        if len(completion.content) == 0:
+        if not completion.content:
             raise EmptyModelOutputError(
                 f"Anthropic completion is empty. completion_id={completion.id}"
             )
