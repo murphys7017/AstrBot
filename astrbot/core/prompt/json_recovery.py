@@ -11,6 +11,7 @@ from typing import Any
 
 from astrbot import logger
 from astrbot.core.json_parsing import extract_json_object
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 
 _TOKENS = re.compile(
     r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?P<bare_key>[A-Za-z_$][\w$]*(?=\s*:))|true|false|null|True|False|None|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"""
@@ -135,6 +136,14 @@ async def recover_json_record(
                 _structured_output_mode="provider_native_json_schema",
                 _structured_output_schema={"type": "object"},
             )
+        log_prompt_cache_cohort(
+            provider,
+            response,
+            origin="json_recovery",
+            target="auxiliary",
+            phase=scope,
+            stream=False,
+        )
         if response.role == "err" or response.tools_call_name:
             return None
         candidate = parse_json_record(str(response.completion_text or ""))

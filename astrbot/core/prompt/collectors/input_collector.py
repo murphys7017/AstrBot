@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot.core import logger
 from astrbot.core.message.components import File, Image, Record, Reply, Video
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 from astrbot.core.utils.file_extract import extract_file_moonshotai
@@ -903,6 +904,14 @@ class InputCollector(ContextCollectorInterface):
             response = await provider.text_chat(
                 prompt=prompt,
                 image_urls=[prepared_ref],
+            )
+            log_prompt_cache_cohort(
+                provider,
+                response,
+                origin=event.get_platform_name(),
+                target="auxiliary",
+                phase="image_caption",
+                stream=False,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(

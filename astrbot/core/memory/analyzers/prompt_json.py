@@ -4,6 +4,7 @@ from contextlib import aclosing
 from time import perf_counter
 
 from astrbot.core.provider import supports_text_chat_stream
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 
 from ..analyzer_prompt import render_prompt_template
 from .base import (
@@ -73,11 +74,14 @@ class PromptJsonMemoryAnalyzer(BaseMemoryAnalyzer):
         )
         parts = []
         final_text = ""
+        latest_usage_response = None
         options = {"temperature": request.temperature, "extra_body": request.extra_body}
         if supports_text_chat_stream(request.provider):
             diagnostics["transport"] = "stream"
             async with aclosing(request.provider.text_chat_stream(prompt=prompt, **options)) as stream:
                 async for response in stream:
+                    if getattr(response, "usage", None) is not None:
+                        latest_usage_response = response
                     now_ms = round((perf_counter() - started) * 1000, 1)
                     diagnostics.setdefault("first_response_ms", now_ms)
                     diagnostics["response_count"] += 1
@@ -109,10 +113,27 @@ class PromptJsonMemoryAnalyzer(BaseMemoryAnalyzer):
                         raise MemoryAnalyzerExecutionError(
                             "memory analyzer output exceeded character limit", reason="output_too_large",
                         )
+            if latest_usage_response is not None:
+                log_prompt_cache_cohort(
+                    request.provider,
+                    latest_usage_response,
+                    origin="memory_analyzer",
+                    target="auxiliary",
+                    phase=request.analyzer_name,
+                    stream=True,
+                )
             raw_text = (final_text or "".join(parts)).strip()
         else:
             diagnostics["transport"] = "nonstream"
             response = await request.provider.text_chat(prompt=prompt, **options)
+            log_prompt_cache_cohort(
+                request.provider,
+                response,
+                origin="memory_analyzer",
+                target="auxiliary",
+                phase=request.analyzer_name,
+                stream=False,
+            )
             diagnostics["first_response_ms"] = round((perf_counter() - started) * 1000, 1)
             if response.role == "err":
                 raise MemoryAnalyzerExecutionError(

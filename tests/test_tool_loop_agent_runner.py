@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -494,6 +494,20 @@ def test_prompt_cache_cohort_log_uses_request_origin_and_cache_usage():
     )
     assert values[8:11] == (100, 20, 80)
     assert values[-1] == "20.0%"
+
+
+def test_prompt_cache_cohort_log_ignores_unusable_usage_without_failing_request():
+    with patch(
+        "astrbot.core.provider.cache_diagnostics.logger.info"
+    ) as info:
+        log_prompt_cache_cohort(
+            MockProvider(),
+            LLMResponse(role="assistant", usage=MagicMock()),
+            origin="test",
+            model="test_model",
+        )
+
+    info.assert_not_called()
 
 
 def test_extra_user_content_parts_are_sanitized_for_text_only_provider():

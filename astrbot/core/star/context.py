@@ -38,6 +38,7 @@ from astrbot.core.plugin_admission import (
     get_plugin_admission_snapshot,
     resolve_event_plugins_name,
 )
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, ProviderType
 from astrbot.core.provider.func_tool_manager import FunctionTool, FunctionToolManager
 from astrbot.core.provider.manager import ProviderManager
@@ -438,6 +439,14 @@ class Context:
             contexts=contexts,
             system_prompt=system_prompt,
             **kwargs,
+        )
+        log_prompt_cache_cohort(
+            prov,
+            llm_resp,
+            origin="plugin_api",
+            target="auxiliary",
+            phase="llm_generate",
+            stream=False,
         )
         return llm_resp
 

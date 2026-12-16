@@ -22,6 +22,7 @@ from astrbot.core.memory.history_source import (
     parse_conversation_history,
 )
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
+from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.star.context import Context
 
@@ -518,6 +519,14 @@ async def _generate_and_store_history_checkpoint(
         response = await provider.text_chat(
             contexts=[Message(role="user", content=prompt)],
             max_tokens=summary_tokens,
+        )
+        log_prompt_cache_cohort(
+            provider,
+            response,
+            origin="background_history_checkpoint",
+            target="history_checkpoint",
+            phase="history_summary",
+            stream=False,
         )
         summary = str(getattr(response, "completion_text", "") or "").strip()
         if not summary:

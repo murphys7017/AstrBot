@@ -22,17 +22,28 @@ def log_prompt_cache_cohort(
     if usage is None:
         return
 
+    input_tokens = getattr(usage, "input", None)
+    cached_tokens = getattr(usage, "input_cached", None)
+    other_tokens = getattr(usage, "input_other", None)
+    if any(
+        not isinstance(value, int) or isinstance(value, bool)
+        for value in (input_tokens, cached_tokens, other_tokens)
+    ):
+        return
+
     provider_config = getattr(provider, "provider_config", {})
     if not isinstance(provider_config, dict):
         provider_config = {}
-    input_tokens = usage.input
     hit_rate = (
-        f"{usage.input_cached / input_tokens * 100:.1f}%"
+        f"{cached_tokens / input_tokens * 100:.1f}%"
         if input_tokens > 0
         else "unavailable"
     )
     if not model:
-        model = getattr(provider, "get_model", lambda: "unknown")()
+        try:
+            model = getattr(provider, "get_model", lambda: "unknown")()
+        except Exception:  # noqa: BLE001
+            model = "unknown"
 
     logger.info(
         "DIAG prompt.cache.cohort provider_id=%s provider_type=%s model=%s "
@@ -49,7 +60,7 @@ def log_prompt_cache_cohort(
         stream,
         status,
         input_tokens,
-        usage.input_cached,
-        usage.input_other,
+        cached_tokens,
+        other_tokens,
         hit_rate,
     )
