@@ -38,7 +38,7 @@ def log_prompt_cache_cohort(
         "DIAG prompt.cache.cohort provider_id=%s provider_type=%s model=%s "
         "origin=%s target=%s phase=%s stream=%s status=%s "
         "total_input_tokens=%s cache_read_tokens=%s "
-        "input_non_cached_tokens=%s cache_creation_tokens=unavailable "
+        "input_other_tokens=%s cache_creation_tokens=unavailable "
         "hit_rate=%s usage_source=token_usage",
         provider_config.get("id", "unknown"),
         provider_config.get("type", "unknown"),
