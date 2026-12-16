@@ -183,9 +183,18 @@ class CoreRouterAgent:
                 log_prompt_cache_cohort(
                     provider,
                     response,
-                    origin="interaction.core_router",
+                    origin=str(
+                        render_result.metadata.get("prompt_origin", "unknown")
+                    ),
                     target=PromptTarget.CORE_ROUTER.value,
-                    phase="interaction_core_router",
+                    phase=str(
+                        render_result.metadata.get(
+                            "render_profile",
+                            render_result.metadata.get(
+                                "context_view", "interaction_core_router"
+                            ),
+                        )
+                    ),
                     stream=False,
                 )
         except TurnDeadlineExceeded:

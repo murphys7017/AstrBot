@@ -598,9 +598,16 @@ class PersonalPolicyAgent:
             log_prompt_cache_cohort(
                 provider,
                 response,
-                origin="interaction.personal_policy",
+                origin=str(render_result.metadata.get("prompt_origin", "unknown")),
                 target=PromptTarget.PERSONAL_POLICY.value,
-                phase="personal_policy",
+                phase=str(
+                    render_result.metadata.get(
+                        "render_profile",
+                        render_result.metadata.get(
+                            "context_view", "personal_policy"
+                        ),
+                    )
+                ),
                 stream=False,
             )
         except asyncio.TimeoutError:

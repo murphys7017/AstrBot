@@ -139,6 +139,7 @@ def test_request_adapter_copies_prompt_cohort_metadata_without_prompt_content():
         messages=[],
         metadata={
             "prompt_target": "persona",
+            "prompt_origin": "qq",
             "render_profile": "olv_direct_reply",
         },
     )
@@ -146,6 +147,7 @@ def test_request_adapter_copies_prompt_cohort_metadata_without_prompt_content():
     apply_render_result_to_request(result, request)
 
     assert request.metadata["prompt_target"] == "persona"
+    assert request.metadata["prompt_origin"] == "qq"
     assert request.metadata["prompt_phase"] == "olv_direct_reply"
 
 

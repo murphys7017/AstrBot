@@ -77,7 +77,9 @@ class ProviderRequestAdapter:
         prompt_target = result.metadata.get("prompt_target")
         if isinstance(prompt_target, str) and prompt_target:
             request.metadata["prompt_target"] = prompt_target
-            request.metadata["prompt_origin"] = prompt_target
+        prompt_origin = result.metadata.get("prompt_origin")
+        if isinstance(prompt_origin, str) and prompt_origin:
+            request.metadata["prompt_origin"] = prompt_origin
         prompt_phase = (
             result.metadata.get("render_profile")
             or result.metadata.get("context_view")

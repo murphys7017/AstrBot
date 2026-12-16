@@ -173,6 +173,14 @@ class PromptRenderEngine:
             layout=self.default_layout,
         )
         result.metadata["prompt_target"] = resolved_target.value
+        platform_name = getattr(event, "get_platform_name", None)
+        if callable(platform_name):
+            try:
+                result.metadata["prompt_origin"] = str(platform_name() or "unknown")
+            except Exception:
+                result.metadata["prompt_origin"] = "unknown"
+        else:
+            result.metadata["prompt_origin"] = "unknown"
         with measure_prompt_stage(timings, "transient_prompt_messages"):
             self._inject_transient_prompt_messages(
                 result,
