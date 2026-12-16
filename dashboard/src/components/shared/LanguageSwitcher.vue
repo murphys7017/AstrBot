@@ -32,7 +32,7 @@
       rounded="md"
     >
       <template v-slot:prepend>
-        <span class="language-flag">{{ lang.flag }}</span>
+        <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
       </template>
       <v-list-item-title>{{ lang.name }}</v-list-item-title>
     </v-list-item>
@@ -102,4 +102,4 @@ const changeLanguage = async (langCode: string) => {
   /* 继承action-btn样式，与工具栏主题按钮保持一致 */
 }
 
-</style> 
+</style>

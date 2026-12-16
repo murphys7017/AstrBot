@@ -7,11 +7,11 @@
     <v-navigation-drawer
       v-model="chatSidebarDrawer"
       class="chat-sidebar"
-      :class="{ collapsed: isSidebarCollapsed }"
+      :class="{ collapsed: isSidebarCollapsed, resizing: sidebarResizing }"
       :permanent="lgAndUp"
       :temporary="!lgAndUp"
       :rail="lgAndUp && sidebarCollapsed"
-      :width="280"
+      :width="lgAndUp ? displayedSidebarWidth : 280"
       :rail-width="68"
       location="left"
       floating
@@ -304,6 +304,25 @@
           </div>
         </StyledMenu>
       </div>
+      <div
+        v-if="lgAndUp && !sidebarCollapsed"
+        class="chat-sidebar-resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="tm('actions.resizeSidebar')"
+        :aria-valuenow="displayedSidebarWidth"
+        :aria-valuemin="CHAT_SIDEBAR_MIN_WIDTH"
+        :aria-valuemax="sidebarMaxWidth"
+        @pointerdown="startSidebarResize"
+        @pointermove="resizeSidebar"
+        @pointerup="finishSidebarResize"
+        @pointercancel="finishSidebarResize"
+        @lostpointercapture="finishSidebarResize"
+        @dblclick="setSidebarWidth(CHAT_SIDEBAR_DEFAULT_WIDTH)"
+        @keydown.left.prevent="setSidebarWidth(sidebarWidth - 24)"
+        @keydown.right.prevent="setSidebarWidth(sidebarWidth + 24)"
+      />
     </v-navigation-drawer>
 
     <main
@@ -614,7 +633,7 @@ const props = withDefaults(defineProps<{ chatboxMode?: boolean; active?: boolean
 
 const route = useRoute();
 const router = useRouter();
-const { lgAndUp } = useDisplay();
+const { lgAndUp, width: viewportWidth } = useDisplay();
 const customizer = useCustomizerStore();
 const { t } = useI18n();
 const { tm } = useModuleI18n("features/chat");
@@ -669,6 +688,66 @@ const {
 } = useMediaHandling();
 
 type WorkspaceView = "chat" | "providers";
+
+const CHAT_SIDEBAR_DEFAULT_WIDTH = 280;
+const CHAT_SIDEBAR_MIN_WIDTH = 220;
+const CHAT_SIDEBAR_MAX_WIDTH = 440;
+const CHAT_MAIN_MIN_WIDTH = 480;
+const sidebarMaxWidth = computed(() =>
+  Math.max(
+    CHAT_SIDEBAR_MIN_WIDTH,
+    Math.min(CHAT_SIDEBAR_MAX_WIDTH, viewportWidth.value - CHAT_MAIN_MIN_WIDTH),
+  ),
+);
+const sidebarWidth = computed(() =>
+  Math.min(customizer.chatSidebarWidth, sidebarMaxWidth.value),
+);
+const sidebarResizing = ref(false);
+const previewSidebarWidth = ref<number | null>(null);
+let sidebarResizeStartX = 0;
+let sidebarResizeStartWidth = 0;
+
+const displayedSidebarWidth = computed(
+  () => previewSidebarWidth.value ?? sidebarWidth.value,
+);
+
+function startSidebarResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  sidebarResizeStartX = event.clientX;
+  sidebarResizeStartWidth = sidebarWidth.value;
+  previewSidebarWidth.value = sidebarWidth.value;
+  sidebarResizing.value = true;
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function resizeSidebar(event: PointerEvent) {
+  if (sidebarResizing.value) {
+    previewSidebarWidth.value = clampSidebarWidth(
+      sidebarResizeStartWidth + event.clientX - sidebarResizeStartX,
+    );
+  }
+}
+
+function finishSidebarResize() {
+  if (!sidebarResizing.value) return;
+  sidebarResizing.value = false;
+  if (previewSidebarWidth.value !== null) {
+    customizer.SET_CHAT_SIDEBAR_WIDTH(previewSidebarWidth.value);
+  }
+  previewSidebarWidth.value = null;
+}
+
+function clampSidebarWidth(width: number) {
+  return Math.max(
+    CHAT_SIDEBAR_MIN_WIDTH,
+    Math.min(Math.round(width), sidebarMaxWidth.value),
+  );
+}
+
+function setSidebarWidth(width: number) {
+  customizer.SET_CHAT_SIDEBAR_WIDTH(clampSidebarWidth(width));
+}
 
 const sidebarCollapsed = ref(false);
 const activeWorkspace = ref<WorkspaceView>("chat");
@@ -1735,6 +1814,46 @@ function toggleTheme() {
 .chat-sidebar {
   height: 100%;
   background: var(--chat-sidebar-bg);
+}
+
+.chat-sidebar-resize-handle {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-sidebar-resize-handle::after {
+  position: absolute;
+  inset: 0 3px;
+  background: rgb(var(--v-theme-primary));
+  content: "";
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.chat-sidebar-resize-handle:focus-visible::after,
+.chat-sidebar.resizing .chat-sidebar-resize-handle::after {
+  opacity: 0.35;
+}
+
+.chat-sidebar-resize-handle:focus-visible {
+  outline: none;
+}
+
+.chat-sidebar.resizing,
+.chat-sidebar:has(.chat-sidebar-resize-handle:focus-visible) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-sidebar-resize-handle::after {
+    transition: none;
+  }
 }
 
 .chat-sidebar.collapsed {

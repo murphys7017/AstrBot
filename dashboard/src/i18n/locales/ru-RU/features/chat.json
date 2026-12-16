@@ -58,6 +58,7 @@
     "exitFullscreen": "Выход из полноэкранного режима",
     "reply": "Ответить",
     "providerConfig": "Настройки AI",
+    "resizeSidebar": "Изменить ширину боковой панели истории чатов",
     "toolsUsed": "Использованные инструменты",
     "toolCallUsed": "Использован инструмент {name}",
     "pythonCodeAnalysis": "Использован анализ кода Python"

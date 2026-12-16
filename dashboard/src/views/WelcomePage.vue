@@ -4,7 +4,7 @@
       <v-row class="px-4 py-3 pb-6">
         <v-col cols="12">
           <h1 class="text-h1 font-weight-bold mb-2 d-flex align-center">
-            {{ greetingText }} {{ greetingEmoji }}
+            {{ greetingText }} <span aria-hidden="true">{{ greetingEmoji }}</span>
           </h1>
           <p class="text-subtitle-1 text-medium-emphasis mb-0">
             {{ tm('subtitle') }}

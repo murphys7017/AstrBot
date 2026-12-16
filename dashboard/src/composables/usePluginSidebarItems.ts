@@ -1,19 +1,19 @@
 import { reactive, shallowRef, onMounted, watch } from "vue";
 import axios from "axios";
+import { useI18n } from "@/i18n/composables";
+import { buildPluginViewItems } from "@/utils/pluginSidebarItems.js";
 import type { menu } from "@/layouts/full/vertical-sidebar/sidebarItem";
-
-const DEFAULT_ICON = "mdi-puzzle";
-const GROUP_I18N_KEY = "core.navigation.pluginView";
-const GROUP_ICON = "mdi-puzzle-outline";
 
 interface PluginEntry {
   name: string;
   display_name?: string | null;
   author?: string | null;
   version?: string;
+  logo?: string | null;
   activated: boolean;
   views?: string[];
   pages?: string[];
+  i18n?: Record<string, Record<string, unknown>> | null;
 }
 
 /** 模块级共享状态，由 useExtensionPage.getExtensions() 更新 */
@@ -22,66 +22,6 @@ export const pluginSidebarState = reactive<{
 }>({
   plugins: [],
 });
-
-function buildPluginItems(plugins: PluginEntry[]): menu | null {
-  const getViews = (plugin: PluginEntry) =>
-    Array.isArray(plugin.views)
-      ? plugin.views
-      : Array.isArray(plugin.pages)
-        ? plugin.pages
-        : [];
-  const activeWithPages = plugins.filter(
-    (p) => p.activated && getViews(p).length > 0,
-  );
-
-  if (activeWithPages.length === 0) return null;
-
-  const children: menu[] = activeWithPages.map((p) => {
-    return buildPageItem(p, getViews(p)[0]);
-  });
-
-  return {
-    title: GROUP_I18N_KEY,
-    icon: GROUP_ICON,
-    children,
-  };
-}
-
-function buildPageItem(p: PluginEntry, page: string): menu {
-  const displayName = p.display_name || p.name || "Unknown Plugin";
-  return {
-    title: page,
-    icon: DEFAULT_ICON,
-    to: `/plugin-view/${encodeURIComponent(p.name)}/${encodeURIComponent(page)}`,
-    isRawTitle: true,
-    pluginInfo: {
-      id: p.name,
-      displayName,
-      author: p.author,
-      version: p.version,
-    },
-  };
-}
-
-function buildPluginGroups(plugins: PluginEntry[]): menu[] {
-  const getViews = (plugin: PluginEntry) =>
-    Array.isArray(plugin.views)
-      ? plugin.views
-      : Array.isArray(plugin.pages)
-        ? plugin.pages
-        : [];
-  return plugins
-    .filter((p) => p.activated && getViews(p).length > 0)
-    .map((p) => {
-      const displayName = p.display_name || p.name || "Unknown Plugin";
-      return {
-        title: displayName,
-        icon: GROUP_ICON,
-        isRawTitle: true,
-        children: getViews(p).map((page) => buildPageItem(p, page)),
-      };
-    });
-}
 
 let initialFetched = false;
 
@@ -99,12 +39,14 @@ async function initPluginState() {
 }
 
 export function usePluginSidebarItems() {
+  const { locale } = useI18n();
   const pluginItems = shallowRef<menu | null>(null);
-  const pluginGroups = shallowRef<menu[]>([]);
 
   function refreshItems() {
-    pluginItems.value = buildPluginItems(pluginSidebarState.plugins);
-    pluginGroups.value = buildPluginGroups(pluginSidebarState.plugins);
+    pluginItems.value = buildPluginViewItems(
+      pluginSidebarState.plugins,
+      locale.value,
+    );
   }
 
   onMounted(async () => {
@@ -113,11 +55,11 @@ export function usePluginSidebarItems() {
   });
 
   watch(
-    () => pluginSidebarState.plugins,
+    [() => pluginSidebarState.plugins, locale],
     () => {
       refreshItems();
     },
   );
 
-  return { pluginItems, pluginGroups };
+  return { pluginItems };
 }

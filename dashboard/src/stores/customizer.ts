@@ -2,6 +2,24 @@ import { defineStore } from 'pinia';
 import config from '@/config';
 
 const DARK_THEMES: ReadonlySet<string> = new Set(['PurpleThemeDark']);
+const CHAT_SIDEBAR_WIDTH = { default: 280, min: 220, max: 440 } as const;
+
+function getChatSidebarWidth(value: number): number {
+  if (!Number.isFinite(value)) return CHAT_SIDEBAR_WIDTH.default;
+  return Math.round(
+    Math.max(CHAT_SIDEBAR_WIDTH.min, Math.min(CHAT_SIDEBAR_WIDTH.max, value)),
+  );
+}
+
+function readChatSidebarWidth(): number {
+  try {
+    const storedWidth = localStorage.getItem('astrbot:chat-sidebar-width');
+    if (storedWidth === null) return CHAT_SIDEBAR_WIDTH.default;
+    return getChatSidebarWidth(Number(storedWidth));
+  } catch {
+    return CHAT_SIDEBAR_WIDTH.default;
+  }
+}
 
 export const useCustomizerStore = defineStore("customizer", {
   state: () => ({
@@ -11,7 +29,8 @@ export const useCustomizerStore = defineStore("customizer", {
     fontTheme: "Noto Sans SC",
     uiTheme: config.uiTheme,
     inputBg: config.inputBg,
-    chatSidebarOpen: false // chat mode mobile sidebar state
+    chatSidebarOpen: false, // chat mode mobile sidebar state
+    chatSidebarWidth: readChatSidebarWidth(),
   }),
 
   getters: {
@@ -37,6 +56,15 @@ export const useCustomizerStore = defineStore("customizer", {
     },
     SET_CHAT_SIDEBAR(payload: boolean) {
       this.chatSidebarOpen = payload;
+    },
+    SET_CHAT_SIDEBAR_WIDTH(payload: number) {
+      const width = getChatSidebarWidth(payload);
+      this.chatSidebarWidth = width;
+      try {
+        localStorage.setItem('astrbot:chat-sidebar-width', String(width));
+      } catch {
+        // Keep the in-memory preference when browser storage is unavailable.
+      }
     },
   }
 });
