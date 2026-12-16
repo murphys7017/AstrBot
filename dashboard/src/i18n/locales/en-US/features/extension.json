@@ -204,7 +204,7 @@
       "checkConsole": "Please check console for details"
     },
     "config": {
-      "title": "Extension Configuration",
+      "title": "{name} Configuration",
       "noConfig": "This extension has no additional configuration",
       "coreSettings": {
         "logLevel": "Log Level",

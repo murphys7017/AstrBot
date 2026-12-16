@@ -202,7 +202,7 @@
       "checkConsole": "詳細はプラットフォームログを確認してください"
     },
     "config": {
-      "title": "プラグイン設定",
+      "title": "{name}の設定",
       "noConfig": "このプラグインには追加の設定項目がありません",
       "coreSettings": {
         "logLevel": "ログレベル",

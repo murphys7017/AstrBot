@@ -1781,7 +1781,7 @@ function toggleTheme() {
 <style scoped>
 .chat-ui {
   --chat-sidebar-bg: #fbfbfb;
-  --chat-session-active-bg: #efefef;
+  --chat-session-active-bg: rgba(var(--v-theme-on-surface), 0.05);
   --chat-page-bg: rgb(var(--v-theme-background));
   --chat-border: rgba(var(--v-border-color), 0.16);
   --chat-muted: rgba(var(--v-theme-on-surface), 0.62);

@@ -214,6 +214,34 @@ const selectedDetailPlugin = computed(() => {
   return selectedInstalledPlugin.value || selectedMarketPlugin.value;
 });
 
+const configDialogTitle = computed(() => {
+  const plugin = extension_data.data.find(
+    (item) => item.name === curr_namespace.value,
+  );
+  const pluginI18n = plugin?.i18n || {};
+  const configI18n = extension_config.i18n || {};
+  const i18n = {};
+  for (const locale of new Set([
+    ...Object.keys(pluginI18n),
+    ...Object.keys(configI18n),
+  ])) {
+    i18n[locale] = {
+      ...(pluginI18n[locale] || {}),
+      ...(configI18n[locale] || {}),
+      metadata: {
+        ...(pluginI18n[locale]?.metadata || {}),
+        ...(configI18n[locale]?.metadata || {}),
+      },
+    };
+  }
+  const name = pluginName({
+    name: curr_namespace.value,
+    display_name: plugin?.display_name,
+    i18n,
+  });
+  return tm("dialogs.config.title", { name: name || curr_namespace.value });
+});
+
 const installDialogPluginName = computed(() =>
   selectedInstallPlugin.value ? pluginName(selectedInstallPlugin.value) : "",
 );
@@ -388,9 +416,9 @@ const installDialogPluginLogo = computed(() => {
   <!-- 配置对话框 -->
   <v-dialog v-model="configDialog" max-width="900" scrollable>
     <v-card>
-      <v-card-title class="text-h2 pa-4 pl-6 pb-0">{{
-        tm("dialogs.config.title")
-      }}</v-card-title>
+      <v-card-title class="text-h2 pa-4 pl-6 pb-0">
+        {{ configDialogTitle }}
+      </v-card-title>
       <v-card-text>
         <v-progress-linear
           v-if="configLoading"

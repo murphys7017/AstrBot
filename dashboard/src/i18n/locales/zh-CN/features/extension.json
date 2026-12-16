@@ -204,7 +204,7 @@
       "checkConsole": "详情请检查平台日志"
     },
     "config": {
-      "title": "插件配置",
+      "title": "{name} 配置",
       "noConfig": "这个插件没有其他配置项",
       "coreSettings": {
         "logLevel": "日志级别",

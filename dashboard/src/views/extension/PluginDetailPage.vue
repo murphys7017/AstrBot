@@ -83,6 +83,7 @@ const renderedReadme = ref("");
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
+const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
 const configOptions = ref([]);
 const selectedConfigId = ref("default");
@@ -537,10 +538,25 @@ const handleDocsClick = (event) => {
 };
 
 const updateHeaderStuckState = () => {
-  const scrollTop = detailScrollContainer
+  const headerEl = detailHeaderRef.value;
+  if (!headerEl) return;
+  const scrollTop =
+    detailScrollContainer && detailScrollContainer !== window
     ? detailScrollContainer.scrollTop
     : window.scrollY || 0;
-  isHeaderStuck.value = scrollTop > 0;
+  const containerTop =
+    detailScrollContainer && detailScrollContainer !== window
+      ? detailScrollContainer.getBoundingClientRect().top
+      : 0;
+  const containerPaddingTop =
+    detailScrollContainer && detailScrollContainer !== window
+      ? parseFloat(getComputedStyle(detailScrollContainer).paddingTop) || 0
+      : 0;
+  const stickyTop = parseFloat(getComputedStyle(headerEl).top) || 0;
+  isHeaderStuck.value =
+    scrollTop > 0 &&
+    headerEl.getBoundingClientRect().top <=
+      containerTop + containerPaddingTop + stickyTop + 1;
 };
 
 let detailScrollContainer = null;
@@ -640,6 +656,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="detailPageRef" class="plugin-detail-page">
     <div
+      ref="detailHeaderRef"
       class="detail-header"
       :class="{ 'detail-header--stuck': isHeaderStuck }"
     >
@@ -903,10 +920,10 @@ onBeforeUnmount(() => {
 }
 
 .detail-header--stuck::before {
-  background: rgb(var(--v-theme-surface));
+  background: rgb(var(--v-theme-background));
   box-shadow: 0 1px 0 rgba(var(--v-border-color), var(--v-border-opacity));
   content: "";
-  inset: 0 calc(50% - 50vw);
+  inset: -10px calc(50% - 50vw) 0;
   position: absolute;
   z-index: -1;
 }
