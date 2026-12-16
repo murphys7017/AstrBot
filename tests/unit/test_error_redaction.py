@@ -26,6 +26,23 @@ def test_redact_sensitive_text_hides_hyphenated_sk_tokens():
     assert redacted == "command failed: [REDACTED]"
 
 
+def test_redact_sensitive_text_hides_modern_provider_keys_and_complete_bearer_tokens():
+    keys = (
+        "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+        "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+    )
+    for key in keys:
+        redacted = redact_sensitive_text(f"provider rejected key {key}")
+        assert key not in redacted
+        assert redacted == "provider rejected key [REDACTED]"
+
+    for prefix in ("Bearer ", "Authorization: Bearer "):
+        token = "abc+/._~-token=="
+        redacted = redact_sensitive_text(f"{prefix}{token}")
+        assert token not in redacted
+        assert redacted == f"{prefix}[REDACTED]"
+
+
 def test_sanitize_control_chars_escapes_terminal_controls_and_newlines():
     assert sanitize_control_chars("bell\a\x1b[31m\r\nnext") == (
         "bell\\x07\\x1b[31m\\x0d\\x0anext"

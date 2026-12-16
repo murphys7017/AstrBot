@@ -2266,3 +2266,100 @@ Validation for this follow-up:
   three built-in parser entry points and their Marked configuration.
 - Dashboard `vue-tsc --noEmit` and `git diff --check` passed. No production build
   was run for the external-link attribute change.
+
+## 2026-12-16 Selected Dashboard and Redaction Intake
+
+Reviewed selected official `upstream/master` UI and security fixes through
+`416c9d8bc`. Several topics were already implemented locally and are recorded
+as equivalent rather than copied.
+
+Absorbed by local rewrite:
+
+- `256767fdb` (`#10860`): long plugin command names in the installed plugin
+  details now wrap rather than disappear behind an ellipsis. Command-group
+  indentation and table structure are retained.
+- `8bb73cf17` (`#11778`): plugin platform logos now render as contained images
+  instead of being cropped inside circular avatars. Existing localized platform
+  display-name resolution is retained.
+- `181cc3309` (`#11600`): Bearer-token redaction now accepts the full RFC token
+  character set, including `+`, `/`, and trailing `=` padding.
+- `1b855839f` (`#11874`): confirmed and tested that local `sk-` redaction
+  already covers hyphenated project and Anthropic key formats.
+- `0b96237c7` (`#11436`): conversation and standalone chat image previews now
+  keep their source URL while closing, preventing a broken-image flash during
+  the overlay transition. Main ChatUI already had equivalent behavior.
+- `dd8ab6017` (`#11882`): decorative emoji and flags in the corresponding
+  labels were already hidden from assistive technology in this fork.
+- `a084409cf` (`#11486`): installed plugins were already sorted with updates
+  before pinned entries while preserving pin order.
+- `4d3980ee8` (`#11598`): failed plugin installs already have a separate
+  visible list and retry/reload action in the local plugin page.
+- `a8df0beff` (`#11593`): plugin config load generations, loading/error state,
+  and save gating were already present.
+
+Deferred after compatibility review:
+
+- `0a88a8105` (`#11665`): unifying all Markdown surfaces is a large renderer
+  migration affecting chat streaming, sanitization, README resolution, and
+  stored content; needs a dedicated behavior matrix before replacement.
+- `e170404d6` (`#11259`): actionable chat error cards need the local HTTP and
+  stream error shapes mapped to stable UI categories before adapting.
+- `5e74cb0df` (`#11691`): workspace routing and onboarding lifecycle differ in
+  the local Chat router; use URL synchronization can be assessed separately.
+- `22a5b7fb1` (`#11439`): the local chat has independent thread/reasoning/ref
+  panels but no shared workbench; mutual exclusion and transitions need a
+  focused interaction review.
+- `0e2a08baa` / `ac25fb8d9` (`#11481` / `#11482`): inline update changelogs
+  require an HTTPS-only fetch and sanitization path; the local extension page
+  currently uses a different post-update changelog flow.
+- `0e6bea89e` (`#10329`): first-run onboarding is a broader product flow and
+  cannot be mapped onto the local provider setup with a small safe patch.
+- `482f5b44a` (`#11590`): provider-source dialog redesign has sponsor catalog,
+  responsive-layout, and touch-hover behavior; defer as a focused UI batch.
+
+Validation:
+
+- Dashboard `vue-tsc --noEmit` passed after the UI edits.
+- The focused Python suite covering the UI-adjacent utility fixes passed as
+  part of the later follow-up run; modern `sk-proj` and `sk-ant` keys and full
+  Bearer tokens are covered.
+- `git diff --check` passed during final review.
+
+## 2026-12-16 Follow-up Intake (`upstream/master` at `a3f2be5fc`)
+
+Refreshed the official remote after `416c9d8bc`.
+
+Absorbed by local rewrite:
+
+- `a3f2be5fc` (`#11956`): defer reading and injecting the bundled Shiki runtime
+  until a template uses the renderer and its template data contains code. Keep
+  explicit `shiki_runtime` template variables and the local Jinja raw-block
+  handling. The upstream bundle/build output changes were not imported.
+- `4ce711b4d` (`#11953`): validate successful T2I responses before returning a
+  URL or saving image bytes. Non-image error responses now fail over to the
+  next endpoint; cancellation from `render_t2i` propagates instead of starting
+  a local render. Shared-session reuse and lifecycle shutdown changes were not
+  imported because this renderer has no matching managed-session lifecycle.
+- `11e20ae16` (`#11857`): stop fixed-size knowledge-base chunking once the
+  current window reaches the end of the input, avoiding an overlap-only final
+  chunk.
+
+Deferred after compatibility review:
+
+- `1099c423e` (`#11937`): this change targets the official WebChat
+  `MessageWork.vue` component, which is absent from this fork's dashboard.
+- `5e5eb4c42` (`#11918`): idle rate-limit state cleanup is coupled to upstream
+  stage-owned policy and timestamps. The local stage reads a per-turn runtime
+  configuration snapshot, so the cleanup lifecycle needs a separate adaptation.
+- `d37535c9c` (`#11844`): plugin-page asset tokens are issued and consumed
+  through local path/query authentication flows. Shortening their lifetime
+  requires checking iframe navigation and nested asset refresh behavior first.
+
+Validation:
+
+- T2I rendering and Shiki lazy-injection tests passed.
+- Focused Python suite passed: 196 passed, 1 deselected. The deselected test
+  assumes a `win32` marker while running on Windows and fails independently of
+  this intake.
+- Ruff passed for the T2I implementation and tests. Dashboard typecheck and
+  final whitespace review were rerun for the complete working tree.

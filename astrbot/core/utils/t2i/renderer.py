@@ -1,3 +1,5 @@
+import asyncio
+
 from astrbot.core.log import LogManager
 
 from .local_strategy import LocalRenderStrategy
@@ -52,6 +54,8 @@ class HtmlRenderer:
                     return_url=return_url,
                     template_name=template_name,
                 )
+            except asyncio.CancelledError:
+                raise
             except BaseException as e:
                 logger.error(
                     f"Failed to render image via AstrBot API: {e}. Falling back to local rendering.",

@@ -1175,6 +1175,15 @@ def test_iter_requirement_lines_expands_nested_requirement_files(tmp_path):
     ]
 
 
+def test_iter_requirement_lines_accepts_utf8_bom(tmp_path):
+    requirements_path = tmp_path / "requirements.txt"
+    requirements_path.write_text("\ufeffdemo-package==1.0\n", encoding="utf-8")
+
+    assert list(requirements_utils._iter_requirement_lines(str(requirements_path))) == [
+        "demo-package==1.0"
+    ]
+
+
 def test_build_pip_args_extracts_requested_requirements():
     installer = PipInstaller("")
 

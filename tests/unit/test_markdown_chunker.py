@@ -1,6 +1,15 @@
 import pytest
 
+from astrbot.core.knowledge_base.chunking.fixed_size import FixedSizeChunker
 from astrbot.core.knowledge_base.chunking.markdown import MarkdownChunker
+
+
+@pytest.mark.asyncio
+async def test_fixed_size_chunker_does_not_emit_trailing_overlap_only_chunk():
+    chunker = FixedSizeChunker(chunk_size=5, chunk_overlap=3)
+
+    assert await chunker.chunk("abcde") == ["abcde"]
+    assert await chunker.chunk("abcdefgh") == ["abcde", "cdefg", "efgh"]
 
 
 @pytest.mark.asyncio

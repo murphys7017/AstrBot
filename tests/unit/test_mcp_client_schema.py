@@ -1,3 +1,4 @@
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -6,6 +7,31 @@ from astrbot.core.agent.tool import ToolSet
 
 
 class TestNormalizeMcpInputSchema:
+    def test_preserves_literal_instance_values_without_normalizing_them(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "default": {"type": "string"},
+                "payload": {"const": {"properties": {"required": True}}},
+                "choice": {"enum": [{"required": True}]},
+            },
+            "default": {"required": True},
+            "examples": [{"properties": {"required": True}}],
+        }
+        expected_literals = {
+            key: deepcopy(schema[key]) for key in ("default", "examples")
+        }
+        expected_const = deepcopy(schema["properties"]["payload"]["const"])
+        expected_enum = deepcopy(schema["properties"]["choice"]["enum"])
+
+        normalized = _normalize_mcp_input_schema(schema)
+
+        assert normalized["default"] == expected_literals["default"]
+        assert normalized["examples"] == expected_literals["examples"]
+        assert normalized["properties"]["payload"]["const"] == expected_const
+        assert normalized["properties"]["choice"]["enum"] == expected_enum
+        assert normalized["properties"]["default"]["type"] == "string"
+
     def test_lifts_property_level_required_booleans_to_parent_required_array(self):
         schema = {
             "type": "object",

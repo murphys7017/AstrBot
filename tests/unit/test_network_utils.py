@@ -49,3 +49,19 @@ def test_create_proxy_client_allows_verify_override(
 
     assert len(captured_calls) == 1
     assert captured_calls[0]["verify"] is custom_verify
+
+
+def test_is_connection_error_handles_cyclic_cause_chain():
+    first = RuntimeError("first")
+    second = RuntimeError("second")
+    first.__cause__ = second
+    second.__cause__ = first
+
+    assert network_utils.is_connection_error(first) is False
+
+
+def test_is_connection_error_finds_network_error_in_cause_chain():
+    error = RuntimeError("provider request failed")
+    error.__cause__ = OSError("socket closed")
+
+    assert network_utils.is_connection_error(error) is True

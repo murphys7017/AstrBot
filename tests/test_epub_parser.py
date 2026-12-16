@@ -5,9 +5,21 @@ import zipfile
 
 import pytest
 
-from astrbot.core.knowledge_base.parsers.epub_parser import EpubParser
+from astrbot.core.knowledge_base.parsers.epub_parser import EpubParser, _is_internal
 from astrbot.core.knowledge_base.parsers.markitdown_parser import MarkitdownParser
 from astrbot.core.knowledge_base.parsers.util import select_parser
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "https://example.com/guide.html",
+        "//example.com/chapter.xhtml#part",
+        "mailto:reader@example.com",
+    ],
+)
+def test_epub_external_links_are_not_treated_as_internal(href):
+    assert _is_internal(href) is False
 
 
 def _make_epub_bytes() -> bytes:

@@ -9,7 +9,7 @@ import aiohttp
 
 from astrbot.core.config import VERSION
 from astrbot.core.utils.http_ssl import build_tls_connector
-from astrbot.core.utils.io import download_image_by_url
+from astrbot.core.utils.io import save_temp_img
 from astrbot.core.utils.t2i.template_manager import TemplateManager
 
 from . import RenderStrategy
@@ -20,6 +20,8 @@ SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(r"\{\{\s*shiki_runtime\s*\|\s*safe\s
 JINJA_SYNTAX_PATTERN = re.compile(r"\{[{%#]")
 JINJA_RAW_OPEN_PATTERN = re.compile(r"{%-?\s*raw\s*-?%}")
 JINJA_RAW_CLOSE_PATTERN = re.compile(r"{%-?\s*endraw\s*-?%}")
+CODE_BLOCK_PATTERN = re.compile(r"```|~~~|<pre\b|<code\b", re.IGNORECASE)
+INDENTED_CODE_PATTERN = re.compile(r"(?:^|\r?\n[ \t]*\r?\n)(?:>[ \t]*)*(?: {4,}|\t)\S")
 
 logger = logging.getLogger("astrbot")
 
@@ -89,6 +91,29 @@ def inject_shiki_runtime(tmpl_str: str) -> str:
 
     script = _wrap_runtime_for_jinja(tmpl_str, script, 0)
     return f"{script}\n{tmpl_str}"
+
+
+def _has_code_marker(value: object) -> bool:
+    pending = [value]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            if CODE_BLOCK_PATTERN.search(current) or INDENTED_CODE_PATTERN.search(
+                current
+            ):
+                return True
+            continue
+        current_id = id(current)
+        if current_id in seen:
+            continue
+        if isinstance(current, dict):
+            seen.add(current_id)
+            pending.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            seen.add(current_id)
+            pending.extend(current)
+    return False
 
 
 class NetworkRenderStrategy(RenderStrategy):
@@ -172,28 +197,43 @@ class NetworkRenderStrategy(RenderStrategy):
         last_exception = None
         for endpoint in endpoints:
             try:
-                if return_url:
-                    async with (
-                        aiohttp.ClientSession(
-                            trust_env=True,
-                            connector=build_tls_connector(),
-                        ) as session,
-                        session.post(
-                            f"{endpoint}/generate",
-                            json=post_data,
-                        ) as resp,
-                    ):
-                        if resp.status == 200:
-                            ret = await resp.json()
-                            return f"{endpoint}/{ret['data']['id']}"
-                        raise Exception(f"HTTP {resp.status}")
-                else:
-                    # download_image_by_url 失败时抛异常
-                    return await download_image_by_url(
+                async with aiohttp.ClientSession(
+                    trust_env=True,
+                    connector=build_tls_connector(),
+                ) as session:
+                    async with session.post(
                         f"{endpoint}/generate",
-                        post=True,
-                        post_data=post_data,
-                    )
+                        json=post_data,
+                    ) as resp:
+                        if resp.status != 200:
+                            raise RuntimeError(f"HTTP {resp.status}")
+                        if return_url:
+                            result = await resp.json()
+                            image_id = (
+                                result.get("data", {}).get("id")
+                                if isinstance(result, dict)
+                                and isinstance(result.get("data"), dict)
+                                else None
+                            )
+                            if not isinstance(image_id, str) or not image_id:
+                                raise RuntimeError(
+                                    "Render endpoint returned no image URL"
+                                )
+                            return f"{endpoint}/{image_id}"
+
+                        image_data = await resp.read()
+                        content_type = (
+                            getattr(resp, "content_type", "") or ""
+                        ).lower()
+                        if not image_data or content_type.startswith(
+                            ("text/", "application/json", "application/xml")
+                        ):
+                            raise RuntimeError(
+                                "Render endpoint returned an invalid image "
+                                f"(content_type={content_type or 'unknown'}, "
+                                f"bytes={len(image_data)})"
+                            )
+                        return save_temp_img(image_data)
             except Exception as e:
                 last_exception = e
                 logger.warning(f"Endpoint {endpoint} failed: {e}, trying next...")
@@ -205,8 +245,34 @@ class NetworkRenderStrategy(RenderStrategy):
     @staticmethod
     def _prepare_template_sync(tmpl_str: str, tmpl_data: dict) -> tuple[str, dict]:
         if SHIKI_RUNTIME_TEMPLATE_PATTERN.search(tmpl_str):
-            tmpl_data = {"shiki_runtime": get_shiki_runtime()} | tmpl_data
-        tmpl_str = inject_shiki_runtime(tmpl_str)
+            return tmpl_str, {"shiki_runtime": get_shiki_runtime()} | tmpl_data
+
+        if (
+            SHIKI_RUNTIME_SCRIPT_ID in tmpl_str
+            or "AstrBotT2IShiki" not in tmpl_str
+            or not (
+                "renderCodeToHtml" in tmpl_str
+                or "normalizeLanguage" in tmpl_str
+                or _has_code_marker(tmpl_data)
+                or CODE_BLOCK_PATTERN.search(tmpl_str)
+            )
+        ):
+            return tmpl_str, tmpl_data
+
+        runtime = get_shiki_runtime()
+        if not runtime:
+            return tmpl_str, tmpl_data
+
+        script = (
+            f'<script id="{SHIKI_RUNTIME_SCRIPT_ID}">'
+            "{{ shiki_runtime | safe }}</script>"
+        )
+        head = re.search(r"</head\s*>", tmpl_str, flags=re.IGNORECASE)
+        index = head.start() if head else 0
+        if _is_inside_jinja_raw_block(tmpl_str, index):
+            script = f"{{% endraw %}}{script}{{% raw %}}"
+        tmpl_str = tmpl_str[:index] + script + tmpl_str[index:]
+        tmpl_data = {"shiki_runtime": runtime} | tmpl_data
         return tmpl_str, tmpl_data
 
     async def render(
