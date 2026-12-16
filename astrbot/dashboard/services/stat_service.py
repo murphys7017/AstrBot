@@ -189,6 +189,7 @@ class StatService(DashboardService):
                 "platform": [
                     {
                         "name": row.platform_id,
+                        "platform_type": row.platform_type,
                         "count": row.count,
                         "timestamp": int(row.timestamp.timestamp()),
                     }

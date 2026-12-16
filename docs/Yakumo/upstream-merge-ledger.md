@@ -2395,3 +2395,28 @@ Validation:
   timed out and Vite used its configured fallback. Ruff format check still
   reports pre-existing formatting differences in unrelated regions of three
   touched files; no whole-file reformat was applied.
+
+## 2026-12-16 Platform Instance Statistics
+
+Reviewed upstream `9922852bc` (`#11644`) against `upstream/master` at
+`a3f2be5fc`.
+
+Absorbed by local rewrite:
+
+- Platform events now pass their configured adapter instance ID separately
+  from the adapter type. The ID is stored only in local platform statistics;
+  anonymous telemetry retains its existing type-level payload.
+- Disabling anonymous telemetry no longer disables local Dashboard message
+  statistics.
+- The statistics API returns the platform type, and the Dashboard combines
+  instance rows by type. Older rows that stored the type as the name remain
+  readable.
+- Platform statistic rows use a stable timestamp/row-ID order for hourly
+  aggregation.
+
+Validation:
+
+- Metric and message-event tests passed: 92 passed, including local-only
+  instance IDs, telemetry opt-out, and payload separation.
+- The statistics API check passed. Python compilation, scoped Ruff checks,
+  Dashboard typecheck, and `git diff --check` passed.

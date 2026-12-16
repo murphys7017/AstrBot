@@ -282,7 +282,7 @@ class SQLiteDatabase(BaseDatabase):
             result = await session.execute(
                 select(PlatformStat)
                 .where(PlatformStat.timestamp >= start_time)
-                .order_by(PlatformStat.timestamp),
+                .order_by(PlatformStat.timestamp, PlatformStat.id),
             )
             return list(result.scalars().all())
 

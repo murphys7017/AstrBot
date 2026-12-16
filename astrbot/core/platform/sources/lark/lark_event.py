@@ -980,7 +980,11 @@ class LarkMessageEvent(AstrMessageEvent):
             await self.send(buffer)
 
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            )
         )
         self._has_send_oper = True
 
@@ -1033,7 +1037,11 @@ class LarkMessageEvent(AstrMessageEvent):
                 buffer.squash_plain()
                 await self.send(buffer)
             asyncio.create_task(
-                Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
+                Metric.upload(
+                    msg_event_tick=1,
+                    adapter_name=self.platform_meta.name,
+                    adapter_id=self.platform_meta.id,
+                )
             )
             self._has_send_oper = True
 
@@ -1111,7 +1119,9 @@ class LarkMessageEvent(AstrMessageEvent):
             if not fallback_used:
                 asyncio.create_task(
                     Metric.upload(
-                        msg_event_tick=1, adapter_name=self.platform_meta.name
+                        msg_event_tick=1,
+                        adapter_name=self.platform_meta.name,
+                        adapter_id=self.platform_meta.id,
                     )
                 )
                 self._has_send_oper = True
@@ -1121,6 +1131,10 @@ class LarkMessageEvent(AstrMessageEvent):
 
         # 内联父类 send_streaming 的副作用
         asyncio.create_task(
-            Metric.upload(msg_event_tick=1, adapter_name=self.platform_meta.name)
+            Metric.upload(
+                msg_event_tick=1,
+                adapter_name=self.platform_meta.name,
+                adapter_id=self.platform_meta.id,
+            )
         )
         self._has_send_oper = True
