@@ -288,18 +288,35 @@ class BackupService(DashboardService):
                 if not os.path.isfile(file_path):
                     continue
 
-                # 读取 manifest.json 获取备份信息
-                # 如果返回 None，说明不是有效的 AstrBot 备份，跳过
-                manifest = self._get_backup_manifest(file_path)
+                try:
+                    with open(file_path, "rb") as archive_file:
+                        with zipfile.ZipFile(archive_file, "r") as archive:
+                            if "manifest.json" in archive.namelist():
+                                manifest = json.loads(
+                                    archive.read("manifest.json").decode("utf-8")
+                                )
+                            else:
+                                manifest = None
+
+                        stat = os.fstat(archive_file.fileno())
+                        path_stat = os.stat(file_path)
+                        if (stat.st_dev, stat.st_ino) != (
+                            path_stat.st_dev,
+                            path_stat.st_ino,
+                        ):
+                            logger.debug("备份文件在扫描期间发生变化: %s", filename)
+                            continue
+                except FileNotFoundError:
+                    logger.debug("备份文件在扫描期间已消失: %s", filename)
+                    continue
+                except Exception as exc:
+                    logger.debug("读取备份 manifest 失败: %s", exc)
+                    manifest = None
+
                 if manifest is None:
                     logger.debug(f"跳过无效备份文件: {filename}")
                     continue
 
-                try:
-                    stat = os.stat(file_path)
-                except FileNotFoundError:
-                    logger.debug("备份文件在扫描期间已消失: %s", filename)
-                    continue
                 backup_files.append(
                     {
                         "filename": filename,
