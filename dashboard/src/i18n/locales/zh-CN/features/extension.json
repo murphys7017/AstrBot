@@ -11,6 +11,27 @@
   "titles": {
     "installedAstrBotPlugins": "已安装"
   },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ 官方机器人平台",
+    "qq_official_webhook": "QQ 官方机器人平台",
+    "weixin_oc": "微信",
+    "weixin_official_account": "微信公众号",
+    "wecom": "企业微信应用",
+    "wecom_ai_bot": "企业微信智能机器人",
+    "lark": "飞书",
+    "dingtalk": "钉钉",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "kook": "KOOK",
+    "vocechat": "VoceChat",
+    "satori": "Satori",
+    "line": "LINE",
+    "matrix": "Matrix",
+    "mattermost": "Mattermost"
+  },
   "failedPlugins": {
     "title": "加载失败插件（{count}）",
     "hint": "这些插件加载失败，仍可尝试重载或直接删除。",
@@ -106,6 +127,8 @@
     "noPluginsDesc": "尝试安装插件或调整搜索条件"
   },
   "detail": {
+    "overviewTab": "概览",
+    "capabilitiesTab": "能力",
     "contents": "插件行为",
     "noContents": "暂无行为",
     "notFound": "未找到该插件",

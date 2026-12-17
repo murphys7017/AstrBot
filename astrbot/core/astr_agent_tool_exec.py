@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import inspect
 import json
 import traceback
@@ -209,6 +210,7 @@ class FunctionToolExecutor(BaseFunctionToolExecutor[AstrAgentContext]):
 
         elif tool.is_background_task and not interaction_turn:
             task_id = uuid.uuid4().hex
+            run_context = copy.copy(run_context)
 
             async def _run_in_background() -> None:
                 try:

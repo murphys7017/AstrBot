@@ -2516,3 +2516,33 @@ Validation:
 
 - Dashboard `vue-tsc --noEmit` passed after the error-card changes.
 - `git diff --check` passed for the edited frontend files.
+
+## 2026-12-17 Twenty-Update Absorption Batch
+
+Reviewed and adapted twenty selected upstream updates into the local
+architecture. The adaptations include OpenCode Go provider support, preservation
+of truncated OpenAI stream content and reasoning metadata, lazy initialization
+for optional providers and document parsers, plugin reload API support, safer
+OneBot reconnect and mention handling, backup and MCP resource cleanup,
+knowledge-base chunking and retrieval fixes, and Dashboard plugin-detail,
+platform-localization, and marketplace-cache improvements.
+
+The current batch was first compared against the cached upstream snapshot
+`a3f2be5fc`. On 2026-12-17, `upstream/master` was successfully refreshed to
+`d338c7f5195dbb2988951f23c95cf9e4630cb577`, so subsequent intake uses that
+confirmed remote-tracking revision. The two commits newer than the initial
+snapshot (`716462537` and `d338c7f51`) are candidates for the next review batch;
+they were not folded into this already completed twenty-update batch.
+
+The local Markdown chunker additionally reserves the full available output
+budget for heading context and truncates oversized context prefixes, ensuring
+long heading paths cannot emit chunks beyond `chunk_size`.
+
+Validation:
+
+- The focused Markdown chunker suite passed: 7 passed.
+- The broader absorption test suite passed: 279 passed, with only existing
+  `audioop` and `pkg_resources` deprecation warnings.
+- Ruff checks, format checks, and `git diff --check` passed for the changed
+  Python files and working tree.
+- Prompt optimization work remains outside this batch.

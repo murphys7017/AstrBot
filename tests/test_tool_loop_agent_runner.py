@@ -1746,6 +1746,8 @@ async def test_skills_like_requery_preserves_original_visible_reply():
                 return LLMResponse(
                     role="assistant",
                     completion_text="先告诉用户我会查一下",
+                    reasoning_content="选择工具",
+                    reasoning_signature="sig-light",
                     tools_call_name=["test_tool"],
                     tools_call_args=[{"query": "light"}],
                     tools_call_ids=["call_light"],
@@ -1756,6 +1758,8 @@ async def test_skills_like_requery_preserves_original_visible_reply():
                 return LLMResponse(
                     role="assistant",
                     completion_text="二次查询内部文本",
+                    reasoning_content="补全参数",
+                    reasoning_signature="sig-actual",
                     tools_call_name=["test_tool"],
                     tools_call_args=[{"query": "actual"}],
                     tools_call_ids=["call_actual"],
@@ -1801,7 +1805,19 @@ async def test_skills_like_requery_preserves_original_visible_reply():
     ]
     assert assistant_messages
     assistant_message = assistant_messages[-1]
-    assert assistant_message.content[0].text == "先告诉用户我会查一下"
+    visible_reply = next(
+        part
+        for part in assistant_message.content
+        if part.type == "text"
+    )
+    assert visible_reply.text == "先告诉用户我会查一下"
+    reasoning_message = next(
+        message
+        for message in assistant_message.content
+        if message.type == "think"
+    )
+    assert reasoning_message.think == "补全参数"
+    assert reasoning_message.encrypted == "sig-actual"
     tool_call = assistant_message.tool_calls[0]
     assert tool_call.id == "call_actual"
     assert tool_call.function.arguments == '{"query": "actual"}'

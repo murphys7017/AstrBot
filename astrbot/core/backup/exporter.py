@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from astrbot.core.knowledge_base.kb_mgr import KnowledgeBaseManager
 
 CMD_CONFIG_FILE_PATH = os.path.join(get_astrbot_data_path(), "cmd_config.json")
+EXCLUDED_TRANSIENT_FILE_SUFFIXES = (".pyc", ".pyo", ".pid")
 
 
 class AstrBotExporter:
@@ -335,8 +336,7 @@ class AstrBotExporter:
                     dirs[:] = [d for d in dirs if d != "__pycache__"]
 
                     for file in files:
-                        # 跳过 .pyc 文件
-                        if file.endswith(".pyc"):
+                        if file.endswith(EXCLUDED_TRANSIENT_FILE_SUFFIXES):
                             continue
 
                         file_path = Path(root) / file
@@ -348,6 +348,15 @@ class AstrBotExporter:
                             file_count += 1
                             total_size += file_path.stat().st_size
                         except Exception as e:
+                            if isinstance(e, PermissionError) and file.endswith(
+                                ".lock"
+                            ):
+                                logger.debug(
+                                    "跳过备份时被锁定的运行时文件 %s: %s",
+                                    file_path,
+                                    e,
+                                )
+                                continue
                             logger.warning(f"导出文件 {file_path} 失败: {e}")
 
                 stats[dir_name] = {"files": file_count, "size": total_size}

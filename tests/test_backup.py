@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import warnings
 import zipfile
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -24,9 +26,7 @@ from astrbot.core.backup.importer import (
     _get_major_version,
 )
 from astrbot.core.config.default import VERSION
-from astrbot.core.db.po import (
-    ConversationV2,
-)
+from astrbot.core.db.po import ConversationV2, PlatformMessageHistory
 from astrbot.core.utils.version_comparator import VersionComparator
 from astrbot.dashboard.routes.backup import (
     generate_unique_filename,
@@ -162,6 +162,43 @@ class TestAstrBotExporter:
 
         result = exporter._model_to_dict(mock_record)
         assert result["created_at"] == now.isoformat()
+
+    def test_platform_message_history_list_content_serialization(self):
+        content = [{"type": "Plain", "text": "hello"}]
+        record = PlatformMessageHistory(
+            platform_id="test", user_id="user", content=content
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dumped = record.model_dump(mode="python")
+        assert dumped["content"] == content
+        assert not any(
+            "PydanticSerializationUnexpectedValue" in str(warning.message)
+            for warning in caught
+        )
+
+    @pytest.mark.asyncio
+    async def test_export_skips_transient_files_and_ignores_locked_runtime_files(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        for name in ("runtime.pid", "module.pyc", "runtime.lock", "uv.lock"):
+            (tmp_path / name).write_text(name, encoding="utf-8")
+        monkeypatch.setattr(
+            "astrbot.core.backup.exporter.get_backup_directories",
+            lambda: {"test": tmp_path},
+        )
+
+        def write(path, _):
+            if str(path).endswith("runtime.lock"):
+                raise PermissionError("locked")
+
+        exporter = AstrBotExporter(MagicMock())
+        archive = MagicMock(write=MagicMock(side_effect=write))
+        await exporter._export_directories(archive)
+
+        written = {Path(call.args[0]).name for call in archive.write.call_args_list}
+        assert written == {"uv.lock", "runtime.lock"}
+        assert not [record for record in caplog.records if record.levelname == "WARNING"]
 
     def test_add_checksum(self):
         """测试添加校验和"""

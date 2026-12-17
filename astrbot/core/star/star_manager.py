@@ -994,6 +994,42 @@ class PluginManager:
         async with self._pm_lock:
             return await self._reload_locked(specified_plugin_name)
 
+    async def reload_star(self, plugin_name: str) -> tuple[bool, str | None]:
+        """Load a plugin on first request, or reload it when already registered."""
+        if not isinstance(plugin_name, str) or not plugin_name.strip():
+            return False, "A plugin name is required."
+        plugin_name = plugin_name.strip()
+        async with self._pm_lock:
+            if any(star.name == plugin_name for star in star_registry):
+                return await self._reload_locked(plugin_name)
+            try:
+                self._validate_importable_name(plugin_name)
+                store = Path(self.plugin_store_path).resolve()
+                plugin_dir = store / plugin_name
+                if plugin_dir.resolve() != plugin_dir or not plugin_dir.is_dir():
+                    return False, (
+                        f"Plugin {plugin_name} was not found in data/plugins."
+                    )
+                metadata = self._load_plugin_metadata(str(plugin_dir))
+                if metadata is None or metadata.name != plugin_name:
+                    return False, (
+                        f"Metadata name must match plugin directory {plugin_name}."
+                    )
+            except Exception as exc:
+                return False, str(exc)
+
+            try:
+                await self._ensure_plugin_requirements(str(plugin_dir), plugin_name)
+                result = await self.load(specified_dir_name=plugin_name)
+            except Exception as exc:
+                logger.exception("First load failed for plugin %s", plugin_name)
+                return False, str(exc)
+            if result[0] and not any(
+                star.name == plugin_name for star in star_registry
+            ):
+                return False, f"Plugin {plugin_name} did not register a Star."
+            return result
+
     async def _reload_locked(
         self,
         specified_plugin_name=None,

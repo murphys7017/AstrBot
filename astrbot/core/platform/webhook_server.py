@@ -5,6 +5,7 @@ from hypercorn.asyncio import serve
 from hypercorn.config import Config
 from starlette.responses import PlainTextResponse
 
+from astrbot.core import LogManager
 from astrbot.dashboard.asgi_runtime import FastAPIAppAdapter, request
 
 __all__ = ["create_webhook_app", "request"]
@@ -34,6 +35,7 @@ class WebhookApp(FastAPIAppAdapter):
         config = Config()
         config.bind = [f"[{host}]:{port}" if ":" in host else f"{host}:{port}"]
         config.accesslog = None
+        config.errorlog = LogManager.GetLogger("hypercorn.error")
         await serve(self._app, config, shutdown_trigger=shutdown_trigger)
 
 

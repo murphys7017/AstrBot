@@ -11,6 +11,27 @@
   "titles": {
     "installedAstrBotPlugins": "Installed"
   },
+  "platformTypes": {
+    "aiocqhttp": "OneBot v11",
+    "qq_official": "QQ Official Bot",
+    "qq_official_webhook": "QQ Official Bot",
+    "weixin_oc": "WeChat",
+    "weixin_official_account": "WeChat Official Account",
+    "wecom": "WeCom App",
+    "wecom_ai_bot": "WeCom Bot",
+    "lark": "Lark",
+    "dingtalk": "DingTalk",
+    "telegram": "Telegram",
+    "discord": "Discord",
+    "misskey": "Misskey",
+    "slack": "Slack",
+    "kook": "KOOK",
+    "vocechat": "VoceChat",
+    "satori": "Satori",
+    "line": "LINE",
+    "matrix": "Matrix",
+    "mattermost": "Mattermost"
+  },
   "failedPlugins": {
     "title": "Failed to Load Plugins ({count})",
     "hint": "These plugins failed to load. You can try reloading or deleting them directly.",
@@ -106,6 +127,8 @@
     "noPluginsDesc": "Try installing extensions or adjusting the search"
   },
   "detail": {
+    "overviewTab": "Overview",
+    "capabilitiesTab": "Capabilities",
     "contents": "Plugin Handlers",
     "noContents": "No handlers",
     "notFound": "Plugin not found",

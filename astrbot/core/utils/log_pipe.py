@@ -33,4 +33,6 @@ class LogPipe(threading.Thread):
         self.reader.close()
 
     def close(self) -> None:
-        os.close(self.fd_write)
+        fd, self.fd_write = self.fd_write, None
+        if fd is not None:
+            os.close(fd)

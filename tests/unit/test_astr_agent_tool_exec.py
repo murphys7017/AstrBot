@@ -443,8 +443,10 @@ async def test_legacy_background_function_tool_still_submits_background_work(
     monkeypatch: pytest.MonkeyPatch,
 ):
     completed = asyncio.Event()
+    captured_contexts = []
 
-    async def _fake_execute_background(cls, **_kwargs):
+    async def _fake_execute_background(cls, **kwargs):
+        captured_contexts.append(kwargs["run_context"])
         completed.set()
 
     monkeypatch.setattr(
@@ -470,6 +472,8 @@ async def test_legacy_background_function_tool_still_submits_background_work(
     await asyncio.wait_for(completed.wait(), timeout=1)
 
     assert results[0].content[0].text.startswith("Background task submitted.")
+    assert captured_contexts[0] is not run_context
+    assert captured_contexts[0].context is run_context.context
 
 
 class _DummyTool:

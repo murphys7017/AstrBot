@@ -1348,6 +1348,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     llm_resp.tools_call_extra_content = (
                         requery_resp.tools_call_extra_content
                     )
+                    llm_resp.reasoning_content = requery_resp.reasoning_content
+                    llm_resp.reasoning_signature = requery_resp.reasoning_signature
                     # Anthropic-compatible models may require the exact assistant
                     # blocks from the response whose tool call is being executed.
                     # The visible preamble remains from the first (light-schema)

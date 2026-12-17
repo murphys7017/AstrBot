@@ -42,11 +42,18 @@ class MarkdownChunker(BaseChunker):
         )
 
     async def chunk(self, text: str, **kwargs) -> list[str]:
+        chunk_size = kwargs.get("chunk_size", self.chunk_size)
+        chunk_overlap = kwargs.get("chunk_overlap", self.chunk_overlap)
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than 0")
+        if chunk_overlap < 0:
+            raise ValueError("chunk_overlap must be non-negative")
+        if chunk_overlap >= chunk_size:
+            raise ValueError("chunk_overlap must be less than chunk_size")
+
         if not text or not text.strip():
             return []
 
-        chunk_size = kwargs.get("chunk_size", self.chunk_size)
-        chunk_overlap = kwargs.get("chunk_overlap", self.chunk_overlap)
         sections = self._parse_sections(text)
 
         if not sections:
@@ -84,11 +91,20 @@ class MarkdownChunker(BaseChunker):
                 continue
 
             prefix_len = self._estimate_prefix_length(heading_path)
-            effective_chunk_size = max(chunk_size // 4, chunk_size - prefix_len)
+            prefix_budget = min(prefix_len, max(0, chunk_size - 1))
+            effective_chunk_size = chunk_size - prefix_budget
+            effective_overlap = (
+                min(
+                    (chunk_overlap * effective_chunk_size) // chunk_size,
+                    effective_chunk_size - 1,
+                )
+                if effective_chunk_size < chunk_size
+                else chunk_overlap
+            )
             sub_chunks = await self._fallback_chunker.chunk(
                 section_text,
                 chunk_size=effective_chunk_size,
-                chunk_overlap=chunk_overlap,
+                chunk_overlap=effective_overlap,
             )
             for index, sub_chunk in enumerate(sub_chunks):
                 raw_chunks.append(
@@ -97,6 +113,7 @@ class MarkdownChunker(BaseChunker):
                             heading_path,
                             sub_chunk,
                             is_continuation=index > 0,
+                            max_length=chunk_size,
                         ),
                         True,
                     )
@@ -114,14 +131,24 @@ class MarkdownChunker(BaseChunker):
         heading_path: list[str],
         content: str,
         is_continuation: bool,
+        max_length: int | None = None,
     ) -> str:
         if not self.include_heading_context or not heading_path:
             return content.strip()
 
         title = " > ".join(heading_path)
         if is_continuation:
-            return f"{self.continuation_prefix} {title}\n\n{content}".strip()
-        return f"{title}\n\n{content}".strip()
+            prefix = f"{self.continuation_prefix} {title}"
+        else:
+            prefix = title
+
+        if max_length is not None and len(prefix) + 2 + len(content) > max_length:
+            prefix_budget = max_length - len(content) - 2
+            prefix = prefix[:prefix_budget].rstrip() if prefix_budget > 0 else ""
+
+        if prefix:
+            return f"{prefix}\n\n{content}".strip()
+        return content.strip()
 
     def _merge_heading_only_chunks(
         self,
@@ -247,7 +274,7 @@ class MarkdownChunker(BaseChunker):
     @staticmethod
     def _find_fenced_code_ranges(text: str) -> list[tuple[int, int]]:
         ranges: list[tuple[int, int]] = []
-        fence_pattern = re.compile(r"^(`{3,}|~{3,})", re.MULTILINE)
+        fence_pattern = re.compile(r"^(`{3,}|~{3,})(.*)", re.MULTILINE)
         matches = list(fence_pattern.finditer(text))
 
         index = 0
@@ -260,7 +287,11 @@ class MarkdownChunker(BaseChunker):
             for close_index in range(index + 1, len(matches)):
                 close_match = matches[close_index]
                 close_fence = close_match.group(1)
-                if close_fence[0] == fence_char and len(close_fence) >= fence_len:
+                if (
+                    close_fence[0] == fence_char
+                    and len(close_fence) >= fence_len
+                    and not close_match.group(2).strip(" \t\r")
+                ):
                     ranges.append((open_match.start(), close_match.end()))
                     index = close_index + 1
                     break

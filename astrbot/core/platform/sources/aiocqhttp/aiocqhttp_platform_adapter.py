@@ -10,6 +10,7 @@ from typing import Any, cast
 
 from aiocqhttp import CQHttp, Event
 from aiocqhttp.exceptions import ActionFailed
+from quart import websocket
 
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
@@ -26,6 +27,14 @@ from astrbot.core.platform.message_session import MessageSession
 from ...register import register_platform_adapter
 from .aiocqhttp_message_event import *
 from .aiocqhttp_message_event import AiocqhttpMessageEvent
+
+
+class _SafeCQHttp(CQHttp):
+    def _remove_wsr_api_client(self) -> None:
+        ws = websocket._get_current_object()
+        self_id = websocket.headers["X-Self-ID"]
+        if self._wsr_api_clients.get(self_id) is ws:
+            del self._wsr_api_clients[self_id]
 
 
 @register_platform_adapter(
@@ -71,7 +80,7 @@ class AiocqhttpAdapter(Platform):
             support_personal_runtime=True,
         )
 
-        self.bot = CQHttp(
+        self.bot = _SafeCQHttp(
             use_ws_reverse=True,
             import_name="aiocqhttp",
             api_timeout_sec=180,
@@ -396,37 +405,46 @@ class AiocqhttpAdapter(Platform):
                 at_parts = []
 
                 for m in m_group:
+                    data = m.get("data")
+                    qq_raw = data.get("qq") if isinstance(data, dict) else None
+                    if qq_raw in (None, ""):
+                        continue
+                    target_qq = str(qq_raw)
+                    if target_qq == "all":
+                        abm.message.append(At(qq="all", name="全体成员"))
+                        continue
                     try:
-                        if m["data"]["qq"] == "all":
-                            abm.message.append(At(qq="all", name="全体成员"))
-                            continue
+                        int(target_qq)
+                    except ValueError:
+                        continue
 
-                        target_qq = str(m["data"]["qq"])
-                        is_at_self = target_qq == abm.self_id
-                        segment_name = str(m["data"].get("name") or "")
-                        if is_at_self:
-                            # The event already identifies the bot; do not make a
-                            # OneBot member-info request just to recognize self.
-                            nickname = segment_name or target_qq
-                        else:
+                    is_at_self = target_qq == abm.self_id
+                    segment_name = str(data.get("name") or "")
+                    if is_at_self:
+                        nickname = segment_name or target_qq
+                    else:
+                        try:
                             nickname = self._get_cached_group_member_nickname(
                                 str(event.group_id),
                                 target_qq,
                             )
-                            nickname = nickname or segment_name or target_qq
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as e:
+                            logger.warning(
+                                "获取 @ 用户信息失败，保留原始提及: id=%s error=%s",
+                                target_qq,
+                                e,
+                            )
+                            nickname = ""
+                        nickname = nickname or segment_name or target_qq
 
-                        abm.message.append(At(qq=target_qq, name=nickname))
+                    abm.message.append(At(qq=target_qq, name=nickname))
 
-                        if is_at_self and not first_at_self_processed:
-                            # 第一个@是机器人，不添加到message_str
-                            first_at_self_processed = True
-                        elif nickname:
-                            # 非第一个@机器人或@其他用户，添加到message_str
-                            at_parts.append(f" @{nickname}({target_qq}) ")
-                    except ActionFailed as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
-                    except BaseException as e:
-                        logger.error(f"获取 @ 用户信息失败: {e}，此消息段将被忽略。")
+                    if is_at_self and not first_at_self_processed:
+                        first_at_self_processed = True
+                    else:
+                        at_parts.append(f" @{nickname}({target_qq}) ")
 
                 message_str += "".join(at_parts)
             elif t == "markdown":

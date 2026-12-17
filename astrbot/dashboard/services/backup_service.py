@@ -268,10 +268,12 @@ class BackupService(DashboardService):
         - page: 页码 (默认 1)
         - page_size: 每页数量 (默认 20)
         """
-        try:
-            page = request.args.get("page", 1, type=int)
-            page_size = request.args.get("page_size", 20, type=int)
+        page = request.args.get("page", 1, type=int)
+        page_size = request.args.get("page_size", 20, type=int)
+        return await asyncio.to_thread(self._list_backups, page, page_size)
 
+    def _list_backups(self, page: int, page_size: int):
+        try:
             # 确保备份目录存在
             Path(self.backup_dir).mkdir(parents=True, exist_ok=True)
 
@@ -293,7 +295,11 @@ class BackupService(DashboardService):
                     logger.debug(f"跳过无效备份文件: {filename}")
                     continue
 
-                stat = os.stat(file_path)
+                try:
+                    stat = os.stat(file_path)
+                except FileNotFoundError:
+                    logger.debug("备份文件在扫描期间已消失: %s", filename)
+                    continue
                 backup_files.append(
                     {
                         "filename": filename,

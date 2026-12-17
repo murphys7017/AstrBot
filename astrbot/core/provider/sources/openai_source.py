@@ -14,11 +14,16 @@ from urllib.parse import urlparse
 
 import httpx
 from json_repair import repair_json
-from openai import AsyncAzureOpenAI, AsyncOpenAI
+from openai import (
+    AsyncAzureOpenAI,
+    AsyncOpenAI,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+)
 from openai._exceptions import NotFoundError
 from openai.lib.streaming.chat._completions import ChatCompletionStreamState
 from openai.types.chat.chat_completion import ChatCompletion
-from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
+from openai.types.chat.chat_completion_chunk import ChatCompletionChunk, ChoiceDelta
 from openai.types.completion_usage import CompletionUsage
 
 import astrbot.core.message.components as Comp
@@ -838,10 +843,17 @@ class ProviderOpenAIOfficial(Provider):
                     # Gemini and some OpenAI-compatible proxies omit this field
                     if not hasattr(tc, "index") or tc.index is None:
                         tc.index = idx
-            # Skip delta=None chunks to avoid OpenAI SDK snapshot errors.
-            # Exception: final usage chunks may have choices=[] and delta=None,
-            # but still need to reach the stream state so final usage is retained.
-            if delta is not None or chunk.usage:
+            # Normalize terminal null-delta frames so the SDK retains the finish
+            # reason and usage without passing None into snapshot construction.
+            for frame_choice in chunk.choices:
+                if frame_choice.delta is None and (
+                    frame_choice.finish_reason is not None or chunk.usage
+                ):
+                    frame_choice.delta = ChoiceDelta()
+            if (
+                any(frame_choice.delta is not None for frame_choice in chunk.choices)
+                or chunk.usage
+            ):
                 try:
                     state.handle_chunk(chunk)
                 except Exception as e:
@@ -876,6 +888,13 @@ class ProviderOpenAIOfficial(Provider):
 
         try:
             final_completion = state.get_final_completion()
+        except (LengthFinishReasonError, ContentFilterFinishReasonError):
+            # The SDK refuses parsed output for cut-off finish reasons, while
+            # its snapshot still contains the accumulated response text.
+            final_completion = state.current_completion_snapshot
+            tools = None
+
+        try:
             final_content = (
                 final_completion.choices[0].message.content
                 if final_completion.choices

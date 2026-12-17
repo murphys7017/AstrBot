@@ -85,6 +85,7 @@ const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
 const detailHeaderRef = ref(null);
 const isHeaderStuck = ref(false);
+const detailTab = ref("overview");
 const configOptions = ref([]);
 const selectedConfigId = ref("default");
 const pluginPages = computed(() =>
@@ -766,7 +767,12 @@ onBeforeUnmount(() => {
       </v-card-text>
     </v-card>
 
-    <section v-if="pluginPages.length" class="detail-section">
+    <v-tabs v-model="detailTab" class="detail-tabs" density="compact" color="primary">
+      <v-tab value="overview">{{ tm("detail.overviewTab") }}</v-tab>
+      <v-tab value="capabilities">{{ tm("detail.capabilitiesTab") }}</v-tab>
+    </v-tabs>
+
+    <section v-if="pluginPages.length" v-show="detailTab === 'overview'" class="detail-section">
       <h3 class="detail-section__title">{{ tm("detail.pages") }}</h3>
       <div class="plugin-pages-list">
         <v-btn
@@ -781,7 +787,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="detail-section">
+    <section v-show="detailTab === 'capabilities'" class="detail-section">
       <v-card class="rounded-lg" variant="outlined">
         <v-card-text>
           <v-select
@@ -803,7 +809,7 @@ onBeforeUnmount(() => {
       </v-card>
     </section>
 
-    <section v-if="groupedHandlerSections.length" class="detail-section">
+    <section v-if="groupedHandlerSections.length" v-show="detailTab === 'capabilities'" class="detail-section">
       <h3 class="detail-section__title">{{ tm("detail.contents") }}</h3>
       <div class="handler-groups">
         <div
@@ -906,7 +912,7 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <section class="detail-section">
+    <section v-show="detailTab === 'overview'" class="detail-section">
       <h3 class="detail-section__title">{{ tm("detail.info.title") }}</h3>
       <v-card class="rounded-lg" variant="outlined">
         <v-table class="detail-info-table">
@@ -998,7 +1004,7 @@ onBeforeUnmount(() => {
       </v-card>
     </section>
 
-    <section v-if="showDocsSection" class="detail-section">
+    <section v-if="showDocsSection" v-show="detailTab === 'overview'" class="detail-section">
       <h3 class="detail-section__title">{{ tm("detail.docsTitle") }}</h3>
       <v-card class="rounded-lg docs-card" variant="outlined">
         <v-card-text>

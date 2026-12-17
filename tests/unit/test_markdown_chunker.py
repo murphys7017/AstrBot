@@ -2,6 +2,7 @@ import pytest
 
 from astrbot.core.knowledge_base.chunking.fixed_size import FixedSizeChunker
 from astrbot.core.knowledge_base.chunking.markdown import MarkdownChunker
+from astrbot.core.knowledge_base.chunking.recursive import RecursiveCharacterChunker
 
 
 @pytest.mark.asyncio
@@ -52,3 +53,36 @@ Body.
 
     assert not any("Not a heading\n\n# Not a heading" in chunk for chunk in chunks)
     assert any("Real\n\n## Next" in chunk for chunk in chunks)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chunker", "kwargs"),
+    [
+        (MarkdownChunker(), {"chunk_size": 10, "chunk_overlap": 10}),
+        (RecursiveCharacterChunker(), {"chunk_size": 10, "chunk_overlap": 10}),
+    ],
+)
+async def test_chunkers_reject_overlap_that_cannot_fit(chunker, kwargs):
+    with pytest.raises(ValueError, match="chunk_overlap must be less than chunk_size"):
+        await chunker.chunk("some text", **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_recursive_chunker_bounds_overlap_to_next_split_budget():
+    chunker = RecursiveCharacterChunker(chunk_size=20, chunk_overlap=15)
+
+    chunks = await chunker.chunk("a" * 10 + "\n\n" + "b" * 18)
+
+    assert all(len(chunk) <= 20 for chunk in chunks)
+
+
+@pytest.mark.asyncio
+async def test_markdown_chunker_keeps_long_heading_context_within_chunk_size():
+    chunk_size = 256
+    text = f"# {'Parent ' * 60}\n\n## Details\n\n{'content ' * 200}"
+
+    chunks = await MarkdownChunker(chunk_size=chunk_size).chunk(text)
+
+    assert chunks
+    assert all(len(chunk) <= chunk_size for chunk in chunks)

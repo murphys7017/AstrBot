@@ -1161,14 +1161,26 @@ class PluginService(DashboardService):
 
         # 构建注册表源信息
         source = self._build_registry_source(custom)
+        cache_entry = (
+            self._read_plugin_cache(source.cache_file) if not force_refresh else None
+        )
+        cached_data = (
+            cache_entry.get("data")
+            if cache_entry and "data" in cache_entry and "timestamp" in cache_entry
+            else None
+        )
 
         # 如果不是强制刷新，先检查缓存是否有效
-        cached_data = None
-        if not force_refresh:
-            # 先检查MD5是否匹配，如果匹配则使用缓存
-            if await self._is_cache_valid(source):
-                cached_data = self._load_plugin_cache(source.cache_file)
-                if cached_data:
+        if not force_refresh and cached_data:
+            cached_md5 = cache_entry.get("md5")
+            if cached_md5:
+                remote_md5 = await self._fetch_remote_md5(source.md5_url)
+                if remote_md5 is None:
+                    logger.warning(
+                        "Cannot fetch remote MD5, using cache without validation"
+                    )
+                    return Response().ok(cached_data).__dict__
+                if cached_md5 == remote_md5:
                     logger.debug("缓存MD5匹配，使用缓存的插件市场数据")
                     return Response().ok(cached_data).__dict__
 
@@ -1249,17 +1261,17 @@ class PluginService(DashboardService):
             ]
         return RegistrySource(urls=urls, cache_file=cache_file, md5_url=md5_url)
 
-    def _load_cached_md5(self, cache_file: str) -> str | None:
-        """从缓存文件中加载MD5"""
+    def _read_plugin_cache(self, cache_file: str) -> dict | None:
+        """Read one plugin-market cache entry for both validation and fallback."""
         if not os.path.exists(cache_file):
             return None
 
         try:
             with open(cache_file, encoding="utf-8") as f:
                 cache_data = json.load(f)
-            return cache_data.get("md5")
+            return cache_data if isinstance(cache_data, dict) else None
         except Exception as e:
-            logger.warning(f"Failed to load cached MD5: {e}")
+            logger.warning(f"Failed to load plugin market cache: {e}")
             return None
 
     async def _fetch_remote_md5(self, md5_url: str | None) -> str | None:
@@ -1285,45 +1297,14 @@ class PluginService(DashboardService):
             logger.debug(f"Failed to fetch remote MD5: {e}")
         return None
 
-    async def _is_cache_valid(self, source: RegistrySource) -> bool:
-        """检查缓存是否有效（基于MD5）"""
-        try:
-            cached_md5 = self._load_cached_md5(source.cache_file)
-            if not cached_md5:
-                logger.debug("MD5 not found in cache, treating cache as invalid")
-                return False
-
-            remote_md5 = await self._fetch_remote_md5(source.md5_url)
-            if remote_md5 is None:
-                logger.warning(
-                    "Cannot fetch remote MD5, using cache without validation"
-                )
-                return True  # 如果无法获取远程MD5，认为缓存有效
-
-            is_valid = cached_md5 == remote_md5
-            logger.debug(
-                f"Plugin cache: local={cached_md5}, remote={remote_md5}, effective={is_valid}",
-            )
-            return is_valid
-
-        except Exception as e:
-            logger.warning(f"检查缓存有效性失败: {e}")
-            return False
-
     def _load_plugin_cache(self, cache_file: str):
         """加载本地缓存的插件市场数据"""
-        try:
-            if os.path.exists(cache_file):
-                with open(cache_file, encoding="utf-8") as f:
-                    cache_data = json.load(f)
-                    # 检查缓存是否有效
-                    if "data" in cache_data and "timestamp" in cache_data:
-                        logger.debug(
-                            f"Loading cached file: {cache_file}, Cache time: {cache_data['timestamp']}",
-                        )
-                        return cache_data["data"]
-        except Exception as e:
-            logger.warning(f"Failed to load plugin market cache: {e}")
+        cache_data = self._read_plugin_cache(cache_file)
+        if cache_data and "data" in cache_data and "timestamp" in cache_data:
+            logger.debug(
+                f"Loading cached file: {cache_file}, Cache time: {cache_data['timestamp']}",
+            )
+            return cache_data["data"]
         return None
 
     def _save_plugin_cache(self, cache_file: str, data, md5: str | None = None) -> None:

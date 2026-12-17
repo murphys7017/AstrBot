@@ -2398,6 +2398,65 @@ async def test_query_does_not_filter_user_or_system_messages(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_query_stream_preserves_text_when_length_finish_has_null_delta(
+    monkeypatch,
+):
+    provider = _make_provider()
+    try:
+        chunks = [
+            ChatCompletionChunk.model_validate(
+                {
+                    "id": "chatcmpl-truncated",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "gpt-4o-mini",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"role": "assistant", "content": "partial"},
+                            "finish_reason": None,
+                        }
+                    ],
+                }
+            ),
+            ChatCompletionChunk.model_validate(
+                {
+                    "id": "chatcmpl-truncated",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": "gpt-4o-mini",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}],
+                }
+            ),
+        ]
+        chunks[-1].choices[0].delta = None
+
+        async def fake_stream():
+            for chunk in chunks:
+                yield chunk
+
+        async def fake_create(**kwargs):
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+        responses = [
+            response
+            async for response in provider._query_stream(
+                payloads={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+                tools=None,
+            )
+        ]
+
+        assert responses[-1].completion_text == "partial"
+        assert responses[-1].completion_status.value == "incomplete"
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
 async def test_query_stream_filters_empty_assistant_message(monkeypatch):
     """Regression for #7721: streaming path must also filter empty assistant messages.
 

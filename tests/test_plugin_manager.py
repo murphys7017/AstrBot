@@ -1715,6 +1715,44 @@ async def test_reload_activated_plugin_still_unbinds(
 
 
 @pytest.mark.asyncio
+async def test_reload_star_loads_matching_plugin_directory_on_first_call(
+    plugin_manager_pm: PluginManager, monkeypatch
+):
+    plugin_name = "reload_star_api_test"
+    plugin_dir = Path(plugin_manager_pm.plugin_store_path) / plugin_name
+    plugin_dir.mkdir()
+    (plugin_dir / "metadata.yaml").write_text(
+        f"name: {plugin_name}\nversion: '1.0.0'\nauthor: Test\ndesc: Test\n",
+        encoding="utf-8",
+    )
+    (plugin_dir / "main.py").write_text("# entry point\n", encoding="utf-8")
+    original_registry = list(star_manager_module.star_registry)
+    loaded = []
+
+    async def ensure_requirements(*_args):
+        return None
+
+    async def load_plugin(*, specified_dir_name):
+        assert specified_dir_name == plugin_name
+        metadata = star_manager_module.StarMetadata(name=plugin_name)
+        star_manager_module.star_registry.append(metadata)
+        loaded.append(plugin_name)
+        return True, None
+
+    monkeypatch.setattr(
+        plugin_manager_pm, "_ensure_plugin_requirements", ensure_requirements
+    )
+    monkeypatch.setattr(plugin_manager_pm, "load", load_plugin)
+
+    try:
+        assert await plugin_manager_pm.reload_star(plugin_name) == (True, None)
+        assert loaded == [plugin_name]
+    finally:
+        star_manager_module.star_registry.clear()
+        star_manager_module.star_registry.extend(original_registry)
+
+
+@pytest.mark.asyncio
 async def test_repeated_plugin_loads_bind_current_instance_once(
     plugin_manager_pm: PluginManager, monkeypatch
 ):
