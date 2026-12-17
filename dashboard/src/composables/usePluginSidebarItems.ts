@@ -13,6 +13,7 @@ interface PluginEntry {
   activated: boolean;
   views?: string[];
   pages?: string[];
+  view_icons?: Record<string, string>;
   i18n?: Record<string, Record<string, unknown>> | null;
 }
 

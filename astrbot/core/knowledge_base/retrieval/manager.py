@@ -14,6 +14,7 @@ from astrbot.core.knowledge_base.kb_db_sqlite import KBSQLiteDatabase
 from astrbot.core.knowledge_base.retrieval.rank_fusion import RankFusion
 from astrbot.core.knowledge_base.retrieval.sparse_retriever import SparseRetriever
 from astrbot.core.provider.provider import EmbeddingProvider, RerankProvider
+from astrbot.core.utils.error_redaction import safe_error
 
 from ..kb_helper import KBHelper
 
@@ -191,7 +192,10 @@ class RetrievalManager:
                     rerank_provider=first_rerank,
                 )
             except Exception as e:
-                logger.warning(f"Rerank 执行失败，已跳过重排序并使用融合结果: {e}")
+                logger.warning(
+                    "Rerank 执行失败，已跳过重排序并使用融合结果: %s",
+                    safe_error("", e),
+                )
 
         return retrieval_results[:top_m_final]
 

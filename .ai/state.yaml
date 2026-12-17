@@ -12,8 +12,15 @@ self_upstream_absorption_20261217:
     but their runtime boundaries differ. Avoid counting equivalent local
     behavior as a new absorption.
   progress: >-
-    Seven updates were adapted in this reviewed batch against cached
-    upstream/master 6a529350b0242b01a9641d635879feb4532cda94. T2I updates only
+    Seven updates were adapted in the reviewed batch against upstream/master
+    6a529350b0242b01a9641d635879feb4532cda94. The official master was
+    subsequently fetched successfully at 50eb0cb07c2d891c68a1e328c2ddacf2aae45d03.
+    Five further independent updates are adapted locally: rerank failure logs
+    use the existing safe_error helper to redact credentials; plugin page asset
+    tokens expire after eight hours; QQ Official retries transient login
+    failures; personal WeChat login follows the current iLink QR, redirect-host,
+    and verification-code flow; and plugin pages may declare safe sidebar
+    image icons. T2I updates only
     hash-matched legacy bundled templates and preserves customized copies.
     Plugin detail separates documentation and loads market README/changelog
     links. T2I fallback boundaries catch Exception so system exits propagate.
@@ -32,17 +39,21 @@ self_upstream_absorption_20261217:
     production build passed. Knowledge-base Quart contract tests passed (6).
     Knowledge-base, compressor, and Anthropic focused suites passed (85 tests);
     fallback stream tests passed (3 selected); T2I and result-decoration tests
-    passed (11); Dashboard typecheck and scoped Ruff passed.
+    passed (11); Dashboard typecheck and scoped Ruff passed. The new rerank
+    redaction and plugin asset-token checks passed with 16 focused tests;
+    scoped Ruff and git diff --check passed. QQ/WeChat login tests passed (8),
+    plugin icon and asset-token tests passed (5), error-redaction and related
+    Dashboard tests passed (12), Dashboard typecheck and sidebar tests passed
+    (3), scoped Ruff passed, and git diff --check passed.
   limitations: >-
-    This seven-update batch was reviewed and committed after candidate review
-    found no further compatible updates in the remaining cached candidates.
-    Continue the next intake toward the regular twenty-update checkpoint.
-    Upstream fetch attempts
-    failed due to a connection reset, and the GitHub API rate limit prevented
-    independent SHA verification; candidate review uses cached master only.
-    Several reviewed candidates were skipped because the local equivalent
-    already exists or the upstream change depends on a different runtime model.
-    Untracked debug.log and the user's backup changes are excluded from commits.
+    The full Dashboard test module was interrupted after it stopped making
+    progress; focused tests for the changed routes passed. The OpenAI context
+    overflow retry and deprecated truncation strategy overlap the separate
+    Prompt optimization. Several historical candidates were skipped because
+    the local equivalent already exists or the upstream change depends on a
+    different runtime model. Backup-service upstream work overlaps dirty user
+    changes and remains excluded. Untracked debug.log and the user's backup
+    changes are excluded from commits.
 
 self_prompt_cache_optimization_20261215:
   date: '2026-12-16'

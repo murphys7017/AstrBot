@@ -20,6 +20,7 @@ from astrbot.core.provider.provider import (
 from astrbot.core.provider.provider import (
     Provider as LLMProvider,
 )
+from astrbot.core.utils.error_redaction import safe_error
 
 from .chunking.base import BaseChunker
 from .chunking.markdown import MarkdownChunker
@@ -200,7 +201,10 @@ class KBHelper:
             rp = await self.get_rp()
         except Exception as e:
             logger.warning(
-                f"知识库 {self.kb.kb_name}({self.kb.kb_id}) 初始化重排序能力失败，将跳过重排序: {e}",
+                "知识库 %s(%s) 初始化重排序能力失败，将跳过重排序: %s",
+                self.kb.kb_name,
+                self.kb.kb_id,
+                safe_error("", e),
             )
 
         from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB

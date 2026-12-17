@@ -1,7 +1,7 @@
 <script setup>
 import { useI18n } from '@/i18n/composables';
 import { useCustomizerStore } from '@/stores/customizer';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 const props = defineProps({ item: Object, level: Number });
@@ -9,6 +9,7 @@ const { t } = useI18n();
 const customizer = useCustomizerStore();
 const route = useRoute();
 const router = useRouter();
+const failedIconUrls = ref(new Set());
 
 const itemStyle = computed(() => {
   const lvl = props.level ?? 0;
@@ -47,6 +48,16 @@ const itemTitle = computed(() => {
   if (!props.item?.title) return '';
   return props.item.isRawTitle ? props.item.title : t(props.item.title);
 });
+const iconUrl = computed(() => (
+  props.item?.iconUrl && !failedIconUrls.value.has(props.item.iconUrl)
+    ? props.item.iconUrl
+    : null
+));
+
+function markIconFailed() {
+  if (!props.item?.iconUrl) return;
+  failedIconUrls.value = new Set(failedIconUrls.value).add(props.item.iconUrl);
+}
 </script>
 
 <template>
@@ -71,7 +82,16 @@ const itemTitle = computed(() => {
     :active="isItemActive" rounded class="mb-1" color="secondary" :disabled="item.disabled"
     :target="item.type === 'external' ? '_blank' : ''" :style="itemStyle">
     <template v-slot:prepend>
-      <v-icon v-if="item.icon" :size="item.iconSize" class="hide-menu" :icon="item.icon"></v-icon>
+      <img
+        v-if="iconUrl"
+        :src="iconUrl"
+        alt=""
+        width="18"
+        height="18"
+        class="sidebar-image-icon hide-menu"
+        @error="markIconFailed"
+      />
+      <v-icon v-else-if="item.icon" :size="item.iconSize" class="hide-menu" :icon="item.icon"></v-icon>
     </template>
     <v-list-item-title style="font-size: 14px;">{{ itemTitle }}</v-list-item-title>
     <v-list-item-subtitle v-if="item.subCaption" class="text-caption mt-n1 hide-menu">
@@ -92,6 +112,11 @@ const itemTitle = computed(() => {
   border: 2px solid rgba(var(--v-theme-borderLight), 0.35);
   border-radius: 8px;
   background: rgba(var(--v-theme-borderLight), 0.04);
+}
+
+.sidebar-image-icon {
+  flex: 0 0 auto;
+  object-fit: contain;
 }
 
 </style>

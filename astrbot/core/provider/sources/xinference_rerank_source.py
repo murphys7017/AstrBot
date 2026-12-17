@@ -8,6 +8,7 @@ from xinference_client.client.restful.async_restful_client import (
 )
 
 from astrbot import logger
+from astrbot.core.utils.error_redaction import safe_error
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -77,10 +78,8 @@ class XinferenceRerankProvider(RerankProvider):
                 )
 
         except Exception as e:
-            logger.error(f"Failed to initialize Xinference model: {e}")
-            logger.debug(
-                f"Xinference initialization failed with exception: {e}",
-                exc_info=True,
+            logger.error(
+                "Failed to initialize Xinference model: %s", safe_error("", e)
             )
             self.model = None
 
@@ -115,8 +114,7 @@ class XinferenceRerankProvider(RerankProvider):
                 for result in results
             ]
         except Exception as e:
-            logger.error(f"Xinference rerank failed: {e}")
-            logger.debug(f"Xinference rerank failed with exception: {e}", exc_info=True)
+            logger.error("Xinference rerank failed: %s", safe_error("", e))
             raise
 
     async def terminate(self) -> None:
@@ -126,4 +124,7 @@ class XinferenceRerankProvider(RerankProvider):
             try:
                 await self.client.close()
             except Exception as e:
-                logger.error(f"Failed to close Xinference client: {e}", exc_info=True)
+                logger.error(
+                    "Failed to close Xinference client: %s",
+                    safe_error("", e),
+                )

@@ -27,6 +27,18 @@ Use simple directory names for `page_name`, such as `settings` or `bridge-demo`.
 
 Users open views from the plugin detail page in the WebUI.
 
+## Sidebar Icons
+
+Declare a sidebar icon for a view in `metadata.yaml` under `views`. The `icon` path is relative to the plugin root, supports PNG, WebP, and SVG, and must resolve to a file inside the plugin directory.
+
+```yaml
+views:
+  - name: bridge-demo
+    icon: views/bridge-demo/assets/icon.svg
+```
+
+The icon is used only in the Dashboard sidebar. The default view icon is shown when the file is missing or unavailable.
+
 ## Development Flow
 
 1. Create `views/<page_name>/index.html` in the plugin directory.

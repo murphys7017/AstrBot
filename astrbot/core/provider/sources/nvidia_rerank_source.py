@@ -1,6 +1,7 @@
 import aiohttp
 
 from astrbot import logger
+from astrbot.core.utils.error_redaction import safe_error
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -174,10 +175,10 @@ class NvidiaRerankProvider(RerankProvider):
                 return results
 
         except aiohttp.ClientError as e:
-            logger.error(f"[NVIDIA Rerank] Network error: {e}")
+            logger.error("[NVIDIA Rerank] Network error: %s", safe_error("", e))
             raise Exception(f"Network error: {e}") from e
         except Exception as e:
-            logger.error(f"[NVIDIA Rerank] Error: {e}")
+            logger.error("[NVIDIA Rerank] Error: %s", safe_error("", e))
             raise Exception(f"Rerank error: {e}") from e
 
     async def terminate(self) -> None:

@@ -40,7 +40,7 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_temp_path,
 )
 from astrbot.dashboard.asgi_runtime import AdapterResponse as QuartResponse
-from astrbot.dashboard.asgi_runtime import g, make_response, request
+from astrbot.dashboard.asgi_runtime import g, make_response, request, send_file
 from astrbot.dashboard.plugin_page_auth import PluginPageAuth
 
 from .base import DashboardService, Response, ServiceContext
@@ -72,8 +72,13 @@ _JS_SIDE_EFFECT_IMPORT_RE = re.compile(
     re.IGNORECASE,
 )
 _PLUGIN_PAGE_ASSET_TOKEN_TYPE = "plugin_page_asset"
-# A view cannot outlive the dashboard session that opened it.
-_PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
+_PLUGIN_PAGE_ICON_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+# Plugin asset URLs may be copied outside the dashboard session.
+_PLUGIN_PAGE_ASSET_TOKEN_TTL_SECONDS = 8 * 60 * 60
 _PLUGIN_PAGE_ASSET_TOKEN_PURPOSE = "page_session"
 _PLUGIN_PAGE_ROOT_DIR_NAMES = ("views", "pages")
 _PLUGIN_PAGE_ENTRY_FILE_NAME = "index.html"
@@ -164,6 +169,104 @@ class PluginService(DashboardService):
             plugin_id,
             view_name,
             asset_path,
+        )
+
+    async def get_plugin_view_icon(
+        self,
+        plugin_id: str,
+        view_name: str,
+        token: str,
+    ):
+        jwt_secret = self.config.get("dashboard", {}).get("jwt_secret")
+        if not isinstance(jwt_secret, str) or not jwt_secret.strip():
+            return await self._plugin_page_error_response(401, "Invalid icon token")
+        try:
+            claims = jwt.decode(
+                token,
+                jwt_secret,
+                algorithms=["HS256"],
+                options={"require": ["exp"]},
+            )
+        except jwt.InvalidTokenError:
+            return await self._plugin_page_error_response(401, "Invalid icon token")
+        if (
+            claims.get("token_type") != _PLUGIN_PAGE_ASSET_TOKEN_TYPE
+            or claims.get("purpose") != _PLUGIN_PAGE_ASSET_TOKEN_PURPOSE
+            or claims.get("plugin_name") != plugin_id
+            or claims.get("page_name") != view_name
+        ):
+            return await self._plugin_page_error_response(401, "Invalid icon token")
+
+        plugin = self._get_plugin_metadata_by_name(plugin_id)
+        if not plugin or not plugin.activated:
+            return await self._plugin_page_error_response(404, "Plugin view icon not found")
+        declaration = next(
+            (
+                view
+                for view in plugin.views
+                if isinstance(view, dict) and view.get("name") == view_name
+            ),
+            None,
+        )
+        icon_path = declaration.get("icon") if declaration else None
+        if not isinstance(icon_path, str) or not icon_path.strip() or ":" in icon_path:
+            return await self._plugin_page_error_response(404, "Plugin view icon not found")
+
+        try:
+            plugin_root = self._get_plugin_root_dir(plugin)
+            relative_path = self._normalize_plugin_page_path(icon_path)
+            path = (plugin_root / relative_path).resolve(strict=True)
+            path.relative_to(plugin_root)
+            media_type = _PLUGIN_PAGE_ICON_MEDIA_TYPES.get(path.suffix.lower())
+            if not media_type or not path.is_file():
+                raise FileNotFoundError
+        except (OSError, RuntimeError, ValueError):
+            return await self._plugin_page_error_response(404, "Plugin view icon not found")
+
+        response = await send_file(path, mimetype=media_type)
+        response.headers["Cache-Control"] = "private, no-cache"
+        response.headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        )
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    def _plugin_view_icon_url(
+        self, plugin: StarMetadata, page_name: str
+    ) -> str | None:
+        view_declaration = next(
+            (
+                view
+                for view in plugin.views
+                if isinstance(view, dict) and view.get("name") == page_name
+            ),
+            None,
+        )
+        icon_path = view_declaration.get("icon") if view_declaration else None
+        if not isinstance(icon_path, str) or not icon_path.strip():
+            return None
+        if (
+            ":" in icon_path
+            or Path(icon_path).suffix.lower() not in _PLUGIN_PAGE_ICON_MEDIA_TYPES
+        ):
+            return None
+        try:
+            plugin_root = self._get_plugin_root_dir(plugin)
+            icon_file = (plugin_root / icon_path).resolve(strict=True)
+            icon_file.relative_to(plugin_root)
+            if not icon_file.is_file():
+                return None
+        except (OSError, RuntimeError, ValueError):
+            return None
+        plugin_name = plugin.name or ""
+        token = self._issue_plugin_page_asset_token(plugin_name, page_name)
+        if not token:
+            return None
+        return (
+            f"/api/v1/plugins/{quote(plugin_name, safe='')}/views/"
+            f"{quote(page_name, safe='')}/_t/{quote(token, safe='')}/icon"
         )
 
     async def get_plugin_page_bridge_sdk(self):
@@ -1408,6 +1511,13 @@ class PluginService(DashboardService):
                 "views": [page.name for page in pages],
                 "pages": [page.name for page in pages],
             }
+            view_icons = {
+                page.name: icon_url
+                for page in pages
+                if (icon_url := self._plugin_view_icon_url(plugin, page.name))
+            }
+            if view_icons:
+                _t["view_icons"] = view_icons
             # 检查是否为全空的幽灵插件
             if not any(
                 [

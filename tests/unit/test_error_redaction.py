@@ -1,5 +1,6 @@
 from astrbot.core.utils.error_redaction import (
     redact_sensitive_text,
+    safe_error,
     sanitize_control_chars,
 )
 
@@ -46,6 +47,18 @@ def test_redact_sensitive_text_hides_modern_provider_keys_and_complete_bearer_to
         redacted = redact_sensitive_text(f"{prefix}{token}")
         assert token not in redacted
         assert redacted == f"{prefix}[REDACTED]"
+
+
+def test_safe_error_redacts_provider_credentials():
+    error = RuntimeError(
+        "HTTP 401 Authorization: Bearer abc123token "
+        "https://provider.test/rerank?api_key=secret-value"
+    )
+
+    summary = safe_error("", error)
+
+    assert summary.startswith("HTTP 401 Authorization: Bearer [REDACTED]")
+    assert "api_key=secret-value" not in summary
 
 
 def test_sanitize_control_chars_escapes_terminal_controls_and_newlines():

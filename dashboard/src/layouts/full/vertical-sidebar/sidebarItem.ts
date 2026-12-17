@@ -2,6 +2,7 @@ export interface menu {
   header?: string;
   title?: string;
   icon?: string;
+  iconUrl?: string;
   to?: string;
   divider?: boolean;
   chip?: string;

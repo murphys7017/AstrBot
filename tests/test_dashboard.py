@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
+import jwt
 import pytest
 import pytest_asyncio
 from quart import jsonify
@@ -503,6 +504,74 @@ async def test_plugin_get_includes_scanned_page_names(
 
 
 @pytest.mark.asyncio
+async def test_plugin_view_custom_icon_uses_a_scoped_signed_url(
+    app: Quart,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+):
+    icon_path = f"pages/{PLUGIN_PAGE_DEMO_PAGE_NAME}/images/logo.svg"
+    registered_plugin_page.views = [
+        {"name": PLUGIN_PAGE_DEMO_PAGE_NAME, "icon": icon_path}
+    ]
+    client = app.test_client()
+
+    listing = await client.get("/api/plugin/get", headers=authenticated_header)
+    plugin = next(
+        item
+        for item in (await listing.get_json())["data"]
+        if item["name"] == PLUGIN_PAGE_DEMO_NAME
+    )
+    icon_url = plugin["view_icons"][PLUGIN_PAGE_DEMO_PAGE_NAME]
+    assert icon_path not in icon_url
+
+    response = await client.get(icon_url)
+    assert response.status_code == 200
+    assert (await response.get_data()).strip() == (
+        b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    )
+    assert response.headers["content-type"] == "image/svg+xml"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in response.headers["content-security-policy"]
+
+    wrong_view_url = icon_url.replace(
+        f"/views/{PLUGIN_PAGE_DEMO_PAGE_NAME}/",
+        "/views/another-view/",
+    )
+    assert (await client.get(wrong_view_url)).status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "icon_path",
+    [
+        "../outside.svg",
+        "C:/outside.svg",
+        f"pages/{PLUGIN_PAGE_DEMO_PAGE_NAME}/images/logo.js",
+        "missing.svg",
+    ],
+)
+async def test_plugin_view_custom_icon_omits_unsafe_or_missing_files(
+    app: Quart,
+    authenticated_header: dict,
+    registered_plugin_page: StarMetadata,
+    icon_path: str,
+):
+    registered_plugin_page.views = [
+        {"name": PLUGIN_PAGE_DEMO_PAGE_NAME, "icon": icon_path}
+    ]
+    response = await app.test_client().get(
+        "/api/plugin/get",
+        headers=authenticated_header,
+    )
+    plugin = next(
+        item
+        for item in (await response.get_json())["data"]
+        if item["name"] == PLUGIN_PAGE_DEMO_NAME
+    )
+    assert "view_icons" not in plugin
+
+
+@pytest.mark.asyncio
 async def test_plugin_get_stringifies_non_string_repo(
     app: Quart,
     authenticated_header: dict,
@@ -790,6 +859,7 @@ async def test_plugin_page_content_supports_cookie_auth(
 @pytest.mark.asyncio
 async def test_plugin_page_content_issues_scoped_asset_token(
     app: Quart,
+    core_lifecycle_td: AstrBotCoreLifecycle,
     authenticated_header: dict,
     registered_plugin_page: StarMetadata,
 ):
@@ -823,6 +893,12 @@ async def test_plugin_page_content_issues_scoped_asset_token(
     query = parse_qs(urlsplit(app_js_url.group(1)).query)
     asset_token = query.get("asset_token", [""])[0]
     assert asset_token
+    token_payload = jwt.decode(
+        asset_token,
+        core_lifecycle_td.astrbot_config["dashboard"]["jwt_secret"],
+        algorithms=["HS256"],
+    )
+    assert token_payload["exp"] - token_payload["iat"] <= 8 * 60 * 60
 
     anonymous_client = app.test_client()
     app_js_response = await anonymous_client.get(app_js_url.group(1))

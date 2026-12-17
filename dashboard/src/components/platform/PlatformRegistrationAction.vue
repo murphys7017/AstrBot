@@ -41,6 +41,30 @@
         </v-icon>
         {{ getStatusText(flow.status) }}
       </div>
+      <form
+        v-if="action.statusKeyPrefix && flow.status === 'verification_required'"
+        class="registration-verification-form mt-3"
+        @submit.prevent="submitVerificationCode"
+      >
+        <v-text-field
+          v-model="verifyCode"
+          :label="tm('registrationAction.weixinOc.codeLabel')"
+          :error-messages="flow.code_rejected ? tm('registrationAction.weixinOc.codeRejected') : []"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          density="compact"
+          variant="outlined"
+          hide-details="auto"
+        />
+        <v-btn
+          type="submit"
+          color="primary"
+          :loading="verifying"
+          :disabled="! /^[0-9]+$/.test(verifyCode.trim())"
+        >
+          {{ tm('registrationAction.weixinOc.submitCode') }}
+        </v-btn>
+      </form>
     </div>
 
     <div v-if="flow.message" class="registration-action-message mt-2">
@@ -105,6 +129,8 @@ export default {
         status: 'idle',
       },
       loading: false,
+      verifying: false,
+      verifyCode: '',
       pollTimer: null,
     };
   },
@@ -232,7 +258,12 @@ export default {
           this.$emit('success', this.tm(this.action.successKey || 'registrationAction.created'));
           return;
         }
-        if (this.flow.status === 'pending' || this.flow.status === 'slow_down') {
+        if (
+          this.flow.status === 'pending'
+          || this.flow.status === 'slow_down'
+          || this.flow.status === 'retry'
+          || this.flow.status === 'verifying'
+        ) {
           const nextInterval = this.flow.status === 'slow_down'
             ? Number(this.flow.interval || 5) + 5
             : Number(this.flow.interval || 5);
@@ -249,6 +280,31 @@ export default {
         };
         this.$emit('error', this.flow.message);
         this.stopPolling();
+      }
+    },
+    async submitVerificationCode() {
+      if (this.verifying || !/^[0-9]+$/.test(this.verifyCode.trim())) {
+        return;
+      }
+      this.verifying = true;
+      try {
+        const res = await axios.post(this.action.endpoint, this.buildPayload('verify', {
+          registration_code: this.flow.registration_code,
+          verify_code: this.verifyCode.trim(),
+        }));
+        if (res.data.status !== 'ok') {
+          throw new Error(res.data.message || this.tm('registrationAction.pollFailed'));
+        }
+        this.verifyCode = '';
+        this.flow = { ...this.flow, status: 'pending', code_rejected: false };
+        this.schedulePoll(this.flow.interval || 1);
+      } catch (err) {
+        this.flow = {
+          ...this.flow,
+          message: err.response?.data?.message || err.message || this.tm('registrationAction.pollFailed'),
+        };
+      } finally {
+        this.verifying = false;
       }
     },
     applyRegistrationResult(data) {

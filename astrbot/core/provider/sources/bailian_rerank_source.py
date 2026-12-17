@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from astrbot import logger
+from astrbot.core.utils.error_redaction import safe_error
 
 from ..entities import ProviderType, RerankResult
 from ..provider import RerankProvider
@@ -271,13 +272,13 @@ class BailianRerankProvider(RerankProvider):
 
         except aiohttp.ClientError as e:
             error_msg = f"网络请求失败: {e}"
-            logger.error(f"百炼 Rerank 网络请求失败: {e}")
+            logger.error("百炼 Rerank 网络请求失败: %s", safe_error("", e))
             raise BailianNetworkError(error_msg) from e
         except BailianRerankError:
             raise
         except Exception as e:
             error_msg = f"重排序失败: {e}"
-            logger.error(f"百炼 Rerank 处理失败: {e}")
+            logger.error("百炼 Rerank 处理失败: %s", safe_error("", e))
             raise BailianRerankError(error_msg) from e
 
     async def terminate(self) -> None:
@@ -287,6 +288,6 @@ class BailianRerankProvider(RerankProvider):
             try:
                 await self.client.close()
             except Exception as e:
-                logger.error(f"关闭 百炼 Rerank 客户端时出错: {e}")
+                logger.error("关闭 百炼 Rerank 客户端时出错: %s", safe_error("", e))
             finally:
                 self.client = None

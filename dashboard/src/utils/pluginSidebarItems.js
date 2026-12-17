@@ -28,6 +28,7 @@ function createPageItem(plugin, page, locale) {
   return {
     title: pluginPageTitle(plugin, page, locale),
     icon: "mdi-puzzle",
+    iconUrl: plugin.view_icons?.[page],
     to: `/plugin-view/${encodeURIComponent(plugin.name)}/${encodeURIComponent(page)}`,
     isRawTitle: true,
     pluginInfo: {

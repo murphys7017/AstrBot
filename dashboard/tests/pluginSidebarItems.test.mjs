@@ -29,6 +29,7 @@ test("flat plugin navigation includes every active view and URL-encodes names", 
         display_name: "Alpha",
         activated: true,
         pages: ["home", "settings"],
+        view_icons: { home: "/api/view-home.svg" },
       },
       {
         name: "disabled",
@@ -46,6 +47,8 @@ test("flat plugin navigation includes every active view and URL-encodes names", 
       ["settings", "/plugin-view/plugin%20alpha/settings"],
     ],
   );
+  assert.equal(group.children[0].iconUrl, "/api/view-home.svg");
+  assert.equal(group.children[1].iconUrl, undefined);
 });
 
 test("duplicate localized view names remain distinguishable", () => {

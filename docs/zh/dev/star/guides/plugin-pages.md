@@ -27,6 +27,18 @@ astrbot_plugin_view_demo/
 
 用户可以在 WebUI 的插件页点击插件卡片进入插件详情页，然后打开插件声明的可视化视图。
 
+## 侧栏图标
+
+可在 `metadata.yaml` 的 `views` 中为视图声明侧栏图标。`icon` 路径相对于插件根目录，仅支持 PNG、WebP 和 SVG，且文件必须位于插件目录内。
+
+```yaml
+views:
+  - name: bridge-demo
+    icon: views/bridge-demo/assets/icon.svg
+```
+
+图标只用于 Dashboard 侧栏。文件缺失或不可用时会显示默认视图图标。
+
 ## 开发流程
 
 1. 在插件目录下创建 `views/<page_name>/index.html`。

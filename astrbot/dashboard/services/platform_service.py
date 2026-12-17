@@ -5,6 +5,7 @@
 
 import secrets
 import string
+from time import monotonic
 
 from astrbot.core import logger
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
@@ -42,6 +43,7 @@ class PlatformService(DashboardService):
         super().__init__(context)
         self.core_lifecycle = core_lifecycle
         self.platform_manager = core_lifecycle.platform_manager
+        self._weixin_logins = {}
 
     async def unified_webhook_callback(self, webhook_uuid: str):
         """统一 webhook 回调入口
@@ -235,8 +237,21 @@ class PlatformService(DashboardService):
         payload: dict,
         platform_config: dict,
     ):
+        # Dashboard login always starts at the official origin. Polling may use
+        # only the redirect host returned by iLink for this QR ticket.
+        platform_config = platform_config.copy()
+        platform_config.pop("weixin_oc_base_url", None)
         if action == "start":
             registration = await request_weixin_oc_login_qr(platform_config)
+            now = monotonic()
+            self._weixin_logins = {
+                key: login
+                for key, login in self._weixin_logins.items()
+                if login.expires_at > now
+            }
+            if len(self._weixin_logins) >= 256:
+                self._weixin_logins.pop(next(iter(self._weixin_logins)))
+            self._weixin_logins[registration.qrcode] = registration
             return (
                 Response()
                 .ok(
@@ -251,16 +266,52 @@ class PlatformService(DashboardService):
                 .__dict__
             )
 
+        verify_code = str(payload.get("verify_code") or "").strip()
+        if verify_code and (not verify_code.isascii() or not verify_code.isdecimal()):
+            return Response().error("Invalid WeChat verification code").__dict__, 400
+
+        if action == "verify":
+            qrcode = str(payload.get("registration_code") or "").strip()
+            login = self._weixin_logins.get(qrcode)
+            if login is None or login.expires_at <= monotonic():
+                self._weixin_logins.pop(qrcode, None)
+                return Response().error("WeChat QR challenge is no longer active").__dict__, 409
+            if not verify_code:
+                return Response().error("Missing WeChat verification code").__dict__, 400
+            login.verify_code = verify_code
+            login.code_rejected = False
+            return Response().ok({"status": "verifying"}).__dict__
+
         if action == "poll":
             qrcode = str(
                 payload.get("qrcode") or payload.get("registration_code") or ""
             ).strip()
             if not qrcode:
                 return Response().error("Missing qrcode").__dict__, 400
+            login = self._weixin_logins.get(qrcode)
+            if login is None or login.expires_at <= monotonic():
+                self._weixin_logins.pop(qrcode, None)
+                return Response().ok({"status": "expired", "qr_status": "expired"}).__dict__
+            had_verify_code = bool(login.verify_code)
             result = await poll_weixin_oc_login_once(
                 platform_config=platform_config,
                 qrcode=qrcode,
+                redirect_host=login.redirect_host,
+                verify_code=login.verify_code,
             )
+            login.code_rejected = (
+                result["status"] == "verification_required" and bool(login.verify_code)
+            )
+            login.verify_code = ""
+            if result["status"] == "retry" and had_verify_code:
+                result["status"] = "verification_required"
+                result["code_rejected"] = False
+            else:
+                result["code_rejected"] = login.code_rejected
+            if host := result.pop("redirect_host", None):
+                login.redirect_host = host
+            if result["status"] not in {"pending", "verification_required", "retry"}:
+                self._weixin_logins.pop(qrcode, None)
             if result.get("status") == "created":
                 result["platform_id_suffix"] = _random_platform_id_suffix()
             return Response().ok(result).__dict__
