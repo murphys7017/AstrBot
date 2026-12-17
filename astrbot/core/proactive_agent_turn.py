@@ -152,6 +152,7 @@ async def run_proactive_agent_turn(
     extra_user_content_parts: list[ContentPart] | None = None,
     configuration_selection: ProactiveConfigurationSelection | None = None,
     origin_event: Any | None = None,
+    targetless: bool = False,
 ) -> ProactiveAgentTurnResult:
     """Run one proactive Core turn through the standard Main Agent builder.
 
@@ -187,6 +188,7 @@ async def run_proactive_agent_turn(
         message=message,
         extras=extras,
         message_type=session.message_type,
+        targetless=targetless,
     )
     output_controller = getattr(context, "interaction_output_controller", None)
     if output_controller is not None:

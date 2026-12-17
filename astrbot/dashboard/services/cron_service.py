@@ -19,7 +19,13 @@ class CronService(DashboardService):
 
     def _serialize_job(self, job) -> dict:
         data = job.model_dump() if hasattr(job, "model_dump") else job.__dict__
-        for k in ["created_at", "updated_at", "last_run_at", "next_run_time"]:
+        for k in [
+            "created_at",
+            "updated_at",
+            "last_run_at",
+            "next_run_time",
+            "interval_anchor_at",
+        ]:
             v = data.get(k)
             if isinstance(v, datetime):
                 # Attach UTC
@@ -63,6 +69,7 @@ class CronService(DashboardService):
 
             name = payload.get("name") or "active_agent_task"
             cron_expression = payload.get("cron_expression")
+            interval_seconds = payload.get("interval_seconds")
             note = payload.get("note") or payload.get("description") or name
             session = str(payload.get("session") or "").strip()
             persona_id = payload.get("persona_id")
@@ -72,14 +79,22 @@ class CronService(DashboardService):
             run_once = bool(payload.get("run_once", False))
             run_at = payload.get("run_at")
 
+            if interval_seconds is not None and (run_once or cron_expression or run_at):
+                return jsonify(
+                    Response()
+                    .error("interval cannot be combined with cron or run_at")
+                    .__dict__
+                )
             if run_once and not run_at:
                 return jsonify(
                     Response().error("run_at is required when run_once=true").__dict__
                 )
-            if (not run_once) and not cron_expression:
+            if (not run_once) and not cron_expression and interval_seconds is None:
                 return jsonify(
                     Response()
-                    .error("cron_expression is required when run_once=false")
+                    .error(
+                        "cron_expression or interval_seconds is required when run_once=false"
+                    )
                     .__dict__
                 )
             if run_once and cron_expression:
@@ -111,6 +126,7 @@ class CronService(DashboardService):
                 enabled=enabled,
                 run_once=run_once,
                 run_at=run_at_dt,
+                interval_seconds=interval_seconds,
             )
 
             return jsonify(Response().ok(data=self._serialize_job(job)).__dict__)
@@ -155,29 +171,21 @@ class CronService(DashboardService):
             )
 
             if job.job_type == "active_agent":
-                merged_payload = (
-                    dict(job.payload) if isinstance(job.payload, dict) else {}
+                patch = (
+                    dict(payload["payload"])
+                    if isinstance(payload.get("payload"), dict)
+                    else {}
                 )
-                if "payload" in payload and isinstance(payload.get("payload"), dict):
-                    merged_payload.update(payload["payload"])
-
                 if "session" in payload:
-                    session = str(payload.get("session") or "").strip()
-                    if session:
-                        merged_payload["session"] = session
-                    else:
-                        merged_payload.pop("session", None)
-
-                note_updated = False
+                    patch["session"] = str(payload.get("session") or "").strip() or None
                 if "note" in payload:
                     note = str(payload.get("note") or "").strip()
                     if not note:
                         return jsonify(
                             Response().error("note cannot be empty").__dict__
                         )
-                    merged_payload["note"] = note
+                    patch["note"] = note
                     updates["description"] = note
-                    note_updated = True
                 elif "description" in payload:
                     description = str(payload.get("description") or "").strip()
                     if not description:
@@ -185,59 +193,69 @@ class CronService(DashboardService):
                             Response().error("description cannot be empty").__dict__
                         )
                     updates["description"] = description
-                    merged_payload["note"] = description
-                    note_updated = True
+                    patch["note"] = description
+                if "run_at" in payload:
+                    run_at = payload.get("run_at")
+                    if run_at:
+                        try:
+                            patch["run_at"] = datetime.fromisoformat(
+                                str(run_at)
+                            ).isoformat()
+                        except Exception:
+                            return jsonify(
+                                Response().error("run_at must be ISO datetime").__dict__
+                            )
+                    else:
+                        patch["run_at"] = None
+                if patch:
+                    updates["payload_patch"] = patch
+                if "run_once" in payload:
+                    updates["run_once"] = next_run_once
+                if "cron_expression" in payload:
+                    updates["cron_expression"] = (
+                        str(payload.get("cron_expression") or "").strip() or None
+                    )
+                if "interval_seconds" in payload:
+                    updates["interval_seconds"] = payload["interval_seconds"]
 
-                if not note_updated and updates.get("description") is None:
-                    existing_note = str(
-                        merged_payload.get("note") or job.description or ""
-                    ).strip()
-                    if existing_note:
-                        merged_payload["note"] = existing_note
-
-                next_cron_expression = (
-                    payload.get("cron_expression")
-                    if "cron_expression" in payload
-                    else job.cron_expression
+                resulting_run_once = updates.get("run_once", job.run_once)
+                resulting_interval = updates.get(
+                    "interval_seconds", job.interval_seconds
                 )
-                if next_cron_expression is not None:
-                    next_cron_expression = str(next_cron_expression).strip() or None
-
-                run_at_raw = (
-                    payload.get("run_at")
-                    if "run_at" in payload
-                    else merged_payload.get("run_at")
-                )
-                run_at_iso = None
-                if run_at_raw:
-                    try:
-                        run_at_iso = datetime.fromisoformat(str(run_at_raw)).isoformat()
-                    except Exception:
-                        return jsonify(
-                            Response().error("run_at must be ISO datetime").__dict__
+                resulting_cron = updates.get("cron_expression", job.cron_expression)
+                current_payload = job.payload if isinstance(job.payload, dict) else {}
+                resulting_run_at = patch.get("run_at", current_payload.get("run_at"))
+                if resulting_run_once and (
+                    not payload.get("run_at")
+                    and "run_at" in payload
+                    or "run_at" not in payload
+                    and not current_payload.get("run_at")
+                ):
+                    return jsonify(
+                        Response()
+                        .error("run_at is required when run_once=true")
+                        .__dict__
+                    )
+                if (
+                    not resulting_run_once
+                    and resulting_interval is None
+                    and not resulting_cron
+                ):
+                    return jsonify(
+                        Response()
+                        .error(
+                            "cron_expression or interval_seconds is required when run_once=false"
                         )
-
-                if next_run_once:
-                    if not run_at_iso:
-                        return jsonify(
-                            Response()
-                            .error("run_at is required when run_once=true")
-                            .__dict__
-                        )
-                    next_cron_expression = None
-                    merged_payload["run_at"] = run_at_iso
-                else:
-                    if not next_cron_expression:
-                        return jsonify(
-                            Response()
-                            .error("cron_expression is required when run_once=false")
-                            .__dict__
-                        )
-                    merged_payload.pop("run_at", None)
-
-                updates["run_once"] = next_run_once
-                updates["cron_expression"] = next_cron_expression
-                updates["payload"] = merged_payload
+                        .__dict__
+                    )
+                if resulting_interval is not None and (
+                    resulting_run_once or resulting_cron or resulting_run_at
+                ):
+                    return jsonify(
+                        Response()
+                        .error("interval cannot be combined with cron or run_at")
+                        .__dict__
+                    )
             else:
                 if "cron_expression" in payload:
                     cron_expression = str(payload.get("cron_expression") or "").strip()

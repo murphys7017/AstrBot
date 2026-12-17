@@ -62,6 +62,27 @@
       </div>
 
       <section class="task-surface">
+        <div class="task-filter-bar">
+          <v-text-field
+            v-model="taskSearch"
+            :label="tm('filters.search')"
+            prepend-inner-icon="mdi-magnify"
+            variant="outlined"
+            density="compact"
+            clearable
+            hide-details
+          />
+          <v-select
+            v-model="selectedSession"
+            :items="sessionOptions"
+            item-title="title"
+            item-value="value"
+            :label="tm('filters.session')"
+            variant="outlined"
+            density="compact"
+            hide-details
+          />
+        </div>
         <div v-if="loading && !jobs.length" class="state-panel">
           <v-progress-circular indeterminate size="22" width="2" color="primary" />
           <span>{{ tm('actions.refresh') }}...</span>
@@ -72,6 +93,10 @@
           <span>{{ tm('table.empty') }}</span>
         </div>
 
+        <div v-else-if="!sortedJobs.length" class="state-panel">
+          <v-icon size="20" color="primary">mdi-file-search-outline</v-icon>
+          <span>{{ tm('filters.noMatches') }}</span>
+        </div>
         <div v-else class="task-table-wrap">
           <table class="task-table">
             <colgroup>
@@ -178,17 +203,19 @@
           </v-card-subtitle>
           <v-card-text class="px-5 pb-2">
             <div class="dashboard-form-grid dashboard-form-grid--single">
-              <v-switch
-                v-model="newJob.run_once"
-                :label="tm('form.runOnce')"
-                inset
-                color="primary"
-                hide-details
+              <v-select
+                v-model="newJob.schedule_mode"
+                :items="scheduleModeOptions"
+                item-title="title"
+                item-value="value"
+                :label="tm('form.scheduleMode')"
+                variant="outlined"
+                density="comfortable"
               />
               <v-text-field v-model="newJob.name" :label="tm('form.name')" variant="outlined" density="comfortable" />
               <v-text-field v-model="newJob.note" :label="tm('form.note')" variant="outlined" density="comfortable" />
               <v-text-field
-                v-if="!newJob.run_once"
+                v-if="newJob.schedule_mode === 'cron'"
                 v-model="newJob.cron_expression"
                 :label="tm('form.cron')"
                 :placeholder="tm('form.cronPlaceholder')"
@@ -196,13 +223,77 @@
                 density="comfortable"
               />
               <v-text-field
-                v-else
+                v-else-if="newJob.schedule_mode === 'once'"
                 v-model="newJob.run_at"
                 :label="tm('form.runAt')"
                 type="datetime-local"
                 variant="outlined"
                 density="comfortable"
               />
+              <div v-else-if="newJob.schedule_mode === 'interval'" class="schedule-inline-fields">
+                <v-text-field
+                  v-model.number="newJob.interval_value"
+                  :label="tm('form.intervalEvery')"
+                  type="number"
+                  min="1"
+                  variant="outlined"
+                  density="comfortable"
+                />
+                <v-select
+                  v-model="newJob.interval_unit"
+                  :items="intervalUnitOptions"
+                  item-title="title"
+                  item-value="value"
+                  :label="tm('form.intervalUnit')"
+                  variant="outlined"
+                  density="comfortable"
+                />
+              </div>
+              <v-text-field
+                v-else-if="newJob.schedule_mode === 'daily'"
+                v-model="newJob.daily_time"
+                :label="tm('form.dailyTime')"
+                type="time"
+                variant="outlined"
+                density="comfortable"
+              />
+              <div v-else-if="newJob.schedule_mode === 'weekly'" class="schedule-inline-fields">
+                <v-select
+                  v-model="newJob.weekly_day"
+                  :items="weekdayOptions"
+                  item-title="title"
+                  item-value="value"
+                  :label="tm('form.weeklyDay')"
+                  variant="outlined"
+                  density="comfortable"
+                />
+                <v-text-field
+                  v-model="newJob.weekly_time"
+                  :label="tm('form.weeklyTime')"
+                  type="time"
+                  variant="outlined"
+                  density="comfortable"
+                />
+              </div>
+              <div v-else-if="newJob.schedule_mode === 'monthly'" class="schedule-inline-fields">
+                <v-text-field
+                  v-model.number="newJob.monthly_day"
+                  :label="tm('form.monthlyDay')"
+                  type="number"
+                  min="1"
+                  max="31"
+                  step="1"
+                  variant="outlined"
+                  density="comfortable"
+                />
+                <v-text-field
+                  v-model="newJob.monthly_time"
+                  :label="tm('form.monthlyTime')"
+                  type="time"
+                  variant="outlined"
+                  density="comfortable"
+                />
+              </div>
               <v-text-field v-model="newJob.session" :label="tm('form.session')" variant="outlined" density="comfortable" />
               <v-text-field v-model="newJob.timezone" :label="tm('form.timezone')" variant="outlined" density="comfortable" />
               <v-switch
@@ -243,12 +334,66 @@ const createDialog = ref(false)
 const creating = ref(false)
 const editingJobId = ref('')
 const runningJobIds = ref(new Set<string>())
+type ScheduleMode = 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'cron'
+const intervalUnitSeconds = { minutes: 60, hours: 3600, days: 86400 } as const
+const scheduleModeOptions = computed(() => [
+  { title: tm('form.scheduleModes.once'), value: 'once' },
+  { title: tm('form.scheduleModes.interval'), value: 'interval' },
+  { title: tm('form.scheduleModes.daily'), value: 'daily' },
+  { title: tm('form.scheduleModes.weekly'), value: 'weekly' },
+  { title: tm('form.scheduleModes.monthly'), value: 'monthly' },
+  { title: tm('form.scheduleModes.cron'), value: 'cron' },
+])
+const intervalUnitOptions = computed(() => [
+  { title: tm('form.intervalUnits.minutes'), value: 'minutes' },
+  { title: tm('form.intervalUnits.hours'), value: 'hours' },
+  { title: tm('form.intervalUnits.days'), value: 'days' }
+])
+const weekdayOptions = computed(() => [
+  { title: tm('form.weekdays.sunday'), value: 0 },
+  { title: tm('form.weekdays.monday'), value: 1 },
+  { title: tm('form.weekdays.tuesday'), value: 2 },
+  { title: tm('form.weekdays.wednesday'), value: 3 },
+  { title: tm('form.weekdays.thursday'), value: 4 },
+  { title: tm('form.weekdays.friday'), value: 5 },
+  { title: tm('form.weekdays.saturday'), value: 6 }
+])
+const taskSearch = ref('')
+const selectedSession = ref('')
+const sessionOptions = computed(() => [
+  { title: tm('filters.allSessions'), value: '' },
+  ...[...new Set(jobs.value.map((job) => String(job.session || '').trim()).filter(Boolean))]
+    .sort()
+    .map((session) => ({ title: session, value: session })),
+  ...(jobs.value.some((job) => !String(job.session || '').trim())
+    ? [{ title: tm('filters.noSession'), value: '__no_session__' }]
+    : [])
+])
+const filteredJobs = computed(() => {
+  const query = taskSearch.value.trim().toLowerCase()
+  return jobs.value.filter((job) => {
+    const session = String(job.session || '').trim()
+    if (selectedSession.value === '__no_session__' && session) return false
+    if (selectedSession.value && selectedSession.value !== '__no_session__' && session !== selectedSession.value) return false
+    if (!query) return true
+    return [job.name, job.note, job.description, session]
+      .some((value) => String(value || '').toLowerCase().includes(query))
+  })
+})
+let originalPayload: Record<string, unknown> = {}
 const newJob = ref({
-  run_once: false,
+  schedule_mode: 'once' as ScheduleMode,
   name: '',
   note: '',
   cron_expression: '',
   run_at: '',
+  interval_value: 1,
+  interval_unit: 'hours' as keyof typeof intervalUnitSeconds,
+  daily_time: '09:00',
+  weekly_day: 1,
+  weekly_time: '09:00',
+  monthly_day: 1,
+  monthly_time: '09:00',
   session: '',
   timezone: '',
   enabled: true
@@ -261,7 +406,7 @@ const proactivePlatformText = computed(() =>
 )
 
 const sortedJobs = computed(() =>
-  [...jobs.value].sort((a, b) => {
+  [...filteredJobs.value].sort((a, b) => {
     if (a.enabled !== b.enabled) {
       return a.enabled ? -1 : 1
     }
@@ -326,13 +471,23 @@ function scheduleLabel(item: any): string {
   if (item.run_once) {
     return formatTime(item.run_at)
   }
+  if (item.interval_seconds) {
+    return tm('table.fixedInterval', { interval: formatInterval(item.interval_seconds) })
+  }
   return item.cron_expression || tm('table.notAvailable')
+}
+
+function formatInterval(seconds: number): string {
+  const unit = seconds % 86400 === 0 ? 'days' : seconds % 3600 === 0 ? 'hours' : 'minutes'
+  const amount = seconds / intervalUnitSeconds[unit]
+  return `${amount} ${tm(`form.intervalUnits.${unit}`)}`
 }
 
 function scheduleMeta(item: any): string {
   if (item.run_once) {
     return tm('table.type.once')
   }
+  if (item.interval_seconds) return tm('table.type.interval')
   return item.timezone || tm('table.timezoneLocal')
 }
 
@@ -445,30 +600,177 @@ function toIsoDatetime(value: string): string {
 
 function resetNewJob() {
   newJob.value = {
-    run_once: false,
+    schedule_mode: 'once',
     name: '',
     note: '',
     cron_expression: '',
     run_at: '',
+    interval_value: 1,
+    interval_unit: 'hours',
+    daily_time: '09:00',
+    weekly_day: 1,
+    weekly_time: '09:00',
+    monthly_day: 1,
+    monthly_time: '09:00',
     session: '',
     timezone: '',
     enabled: true
   }
 }
 
+function parseTime(value: string): { hour: number; minute: number } | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value || '')
+  if (!match) return null
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  return hour <= 23 && minute <= 59 ? { hour, minute } : null
+}
+
+function buildCronExpression(): string {
+  const mode = newJob.value.schedule_mode
+  const selectedTime =
+    mode === 'daily' ? newJob.value.daily_time :
+      mode === 'weekly' ? newJob.value.weekly_time :
+        mode === 'monthly' ? newJob.value.monthly_time : ''
+  if (selectedTime) {
+    const time = parseTime(selectedTime)
+    if (!time) return ''
+    if (mode === 'daily') return `${time.minute} ${time.hour} * * *`
+    if (mode === 'weekly') return `${time.minute} ${time.hour} * * ${newJob.value.weekly_day}`
+    const day = Number(newJob.value.monthly_day)
+    if (!Number.isInteger(day) || day < 1 || day > 31) return ''
+    return `${time.minute} ${time.hour} ${day} * *`
+  }
+  return newJob.value.cron_expression.trim()
+}
+
+function readSchedule(job: any) {
+  const fallback = {
+    schedule_mode: 'cron' as ScheduleMode,
+    cron_expression: job.cron_expression || '',
+    interval_value: 1,
+    interval_unit: 'hours' as keyof typeof intervalUnitSeconds,
+    daily_time: '09:00',
+    weekly_day: 1,
+    weekly_time: '09:00',
+    monthly_day: 1,
+    monthly_time: '09:00'
+  }
+  if (job.run_once) return { ...fallback, schedule_mode: 'once' as ScheduleMode }
+  if (job.interval_seconds != null) {
+    const seconds = Number(job.interval_seconds)
+    const unit: keyof typeof intervalUnitSeconds = seconds % 86400 === 0
+      ? 'days'
+      : seconds % 3600 === 0
+        ? 'hours'
+        : 'minutes'
+    return {
+      ...fallback,
+      schedule_mode: 'interval' as ScheduleMode,
+      interval_value: seconds / intervalUnitSeconds[unit],
+      interval_unit: unit
+    }
+  }
+  const parts = String(job.cron_expression || '').trim().split(/\s+/)
+  if (parts.length !== 5) return fallback
+  const [minute, hour, day, month, weekday] = parts
+  const minuteNumber = Number(minute)
+  const hourNumber = Number(hour)
+  if (!Number.isInteger(minuteNumber) || minuteNumber > 59 || !Number.isInteger(hourNumber) || hourNumber > 23) return fallback
+  const time = `${String(hourNumber).padStart(2, '0')}:${String(minuteNumber).padStart(2, '0')}`
+  if (day === '*' && month === '*' && weekday === '*') {
+    return { ...fallback, schedule_mode: 'daily' as ScheduleMode, daily_time: time }
+  }
+  if (day === '*' && month === '*' && /^[0-6]$/.test(weekday)) {
+    return {
+      ...fallback,
+      schedule_mode: 'weekly' as ScheduleMode,
+      weekly_day: Number(weekday),
+      weekly_time: time
+    }
+  }
+  if (/^(?:[1-9]|[12]\d|3[01])$/.test(day) && month === '*' && weekday === '*') {
+    return { ...fallback, schedule_mode: 'monthly' as ScheduleMode, monthly_day: Number(day), monthly_time: time }
+  }
+  return fallback
+}
+
 function openEdit(job: any) {
   editingJobId.value = job.job_id
+  const seconds = Number(job.interval_seconds || 3600)
+  const unit = seconds % 86400 === 0 ? 'days' : seconds % 3600 === 0 ? 'hours' : 'minutes'
+  const divisor = intervalUnitSeconds[unit]
+  const schedule = readSchedule(job)
   newJob.value = {
-    run_once: !!job.run_once,
+    ...schedule,
     name: job.name || '',
     note: job.note || job.description || '',
-    cron_expression: job.cron_expression || '',
     run_at: toDatetimeLocalValue(job.run_at),
+    interval_value: schedule.schedule_mode === 'interval' ? seconds / divisor : schedule.interval_value,
+    interval_unit: schedule.schedule_mode === 'interval' ? unit : schedule.interval_unit,
     session: job.session || job?.payload?.session || '',
     timezone: job.timezone || '',
     enabled: job.enabled !== false
   }
+  originalPayload = buildPayload()
   createDialog.value = true
+}
+
+function buildPayload() {
+  const isOnce = newJob.value.schedule_mode === 'once'
+  const isInterval = newJob.value.schedule_mode === 'interval'
+  return {
+    name: newJob.value.name,
+    note: newJob.value.note,
+    run_once: isOnce,
+    cron_expression: isInterval || isOnce ? null : buildCronExpression(),
+    run_at: isOnce ? toIsoDatetime(newJob.value.run_at) : null,
+    interval_seconds: isInterval
+      ? Number(newJob.value.interval_value) * intervalUnitSeconds[newJob.value.interval_unit]
+      : null,
+    session: newJob.value.session,
+    timezone: newJob.value.timezone,
+    enabled: newJob.value.enabled
+  }
+}
+
+function validateSchedule(): boolean {
+  const mode = newJob.value.schedule_mode
+  if (mode === 'once' && !newJob.value.run_at) {
+    toast(tm('messages.runAtRequired'), 'warning')
+    return false
+  }
+  if (mode === 'interval') {
+    const amount = Number(newJob.value.interval_value)
+    const seconds = amount * intervalUnitSeconds[newJob.value.interval_unit]
+    if (!Number.isInteger(amount) || amount < 1 || !Number.isSafeInteger(seconds) || seconds > 2147483647) {
+      toast(tm('messages.intervalRequired'), 'warning')
+      return false
+    }
+  }
+  if (mode === 'daily' && !parseTime(newJob.value.daily_time)) {
+    toast(tm('messages.dailyTimeRequired'), 'warning')
+    return false
+  }
+  if (mode === 'weekly') {
+    const day = Number(newJob.value.weekly_day)
+    if (!parseTime(newJob.value.weekly_time) || !Number.isInteger(day) || day < 0 || day > 6) {
+      toast(tm('messages.weeklyTimeRequired'), 'warning')
+      return false
+    }
+  }
+  if (mode === 'monthly') {
+    const day = Number(newJob.value.monthly_day)
+    if (!parseTime(newJob.value.monthly_time) || !Number.isInteger(day) || day < 1 || day > 31) {
+      toast(tm('messages.monthlyTimeRequired'), 'warning')
+      return false
+    }
+  }
+  if (mode === 'cron' && !buildCronExpression()) {
+    toast(tm('messages.cronRequired'), 'warning')
+    return false
+  }
+  return true
 }
 
 async function createJob() {
@@ -476,21 +778,11 @@ async function createJob() {
     toast(tm('messages.noteRequired'), 'warning')
     return
   }
-  if (!newJob.value.run_once && !newJob.value.cron_expression) {
-    toast(tm('messages.cronRequired'), 'warning')
-    return
-  }
-  if (newJob.value.run_once && !newJob.value.run_at) {
-    toast(tm('messages.runAtRequired'), 'warning')
-    return
-  }
+  if (!validateSchedule()) return
 
   creating.value = true
   try {
-    const payload = {
-      ...newJob.value,
-      run_at: newJob.value.run_once ? toIsoDatetime(newJob.value.run_at) : ''
-    }
+    const payload = buildPayload()
     const res = await axios.post('/api/cron/jobs', payload)
     if (res.data.status === 'ok') {
       toast(tm('messages.createSuccess'))
@@ -516,22 +808,14 @@ async function updateJob() {
     toast(tm('messages.noteRequired'), 'warning')
     return
   }
-  if (!newJob.value.run_once && !newJob.value.cron_expression) {
-    toast(tm('messages.cronRequired'), 'warning')
-    return
-  }
-  if (newJob.value.run_once && !newJob.value.run_at) {
-    toast(tm('messages.runAtRequired'), 'warning')
-    return
-  }
+  if (!validateSchedule()) return
 
   creating.value = true
   try {
-    const payload = {
-      ...newJob.value,
-      run_at: newJob.value.run_once ? toIsoDatetime(newJob.value.run_at) : '',
-      description: newJob.value.note
-    }
+    const nextPayload = buildPayload()
+    const payload = Object.fromEntries(
+      Object.entries(nextPayload).filter(([key, value]) => value !== originalPayload[key])
+    )
     const res = await axios.patch(`/api/cron/jobs/${editingJobId.value}`, payload)
     if (res.data.status === 'ok') {
       toast(tm('messages.updateSuccess'))
@@ -574,6 +858,17 @@ onMounted(() => {
   min-width: 0;
 }
 
+.task-filter-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(220px, 0.8fr);
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--dashboard-border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--dashboard-surface);
+}
+
 .platform-section {
   margin-bottom: 24px;
 }
@@ -586,6 +881,12 @@ onMounted(() => {
 
 .platform-empty {
   margin-bottom: 24px;
+}
+
+.schedule-inline-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
 }
 
 .task-table-wrap {
@@ -732,6 +1033,10 @@ onMounted(() => {
 }
 
 @media (max-width: 900px) {
+  .task-filter-bar {
+    grid-template-columns: 1fr;
+  }
+
   .table-actions {
     justify-items: start;
   }

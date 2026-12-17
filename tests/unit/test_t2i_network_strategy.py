@@ -74,3 +74,54 @@ async def test_render_rejects_non_image_success_response(monkeypatch):
 
     with pytest.raises(RuntimeError, match="invalid image"):
         await strategy.render_custom_template("<html></html>", {}, return_url=False)
+
+
+@pytest.mark.asyncio
+async def test_render_uses_bounded_timeout_and_does_not_retry_invalid_requests(
+    monkeypatch,
+):
+    requests = []
+
+    class Response:
+        status = 422
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+    class Session:
+        def __init__(self, **kwargs):
+            requests.append(("session", kwargs))
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        def post(self, url, **kwargs):
+            requests.append(("post", url, kwargs))
+            return Response()
+
+    monkeypatch.setattr(network_strategy.aiohttp, "ClientSession", Session)
+    monkeypatch.setattr(network_strategy, "build_tls_connector", lambda: object())
+    strategy = network_strategy.NetworkRenderStrategy("https://example.com")
+    strategy.endpoints = [
+        "https://first.example/text2img",
+        "https://second.example/text2img",
+    ]
+
+    with pytest.raises(RuntimeError, match="rejected request"):
+        await strategy.render_custom_template("<html></html>", {})
+
+    session_kwargs = requests[0][1]
+    assert session_kwargs["timeout"].total == 60
+    assert session_kwargs["timeout"].connect == 10
+    posted_urls = [request[1] for request in requests if request[0] == "post"]
+    assert len(posted_urls) == 1
+    assert posted_urls[0] in {
+        "https://first.example/text2img/generate",
+        "https://second.example/text2img/generate",
+    }

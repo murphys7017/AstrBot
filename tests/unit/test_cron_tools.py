@@ -63,6 +63,38 @@ async def test_future_task_edit_requires_job_id():
 
 
 @pytest.mark.asyncio
+async def test_future_task_created_by_targetless_cron_keeps_no_delivery_target():
+    tool = FutureTaskTool()
+    job = SimpleNamespace(
+        job_id="job-1",
+        name="nested task",
+        next_run_time=None,
+    )
+    cron_mgr = SimpleNamespace(add_active_job=AsyncMock(return_value=job))
+    event = SimpleNamespace(
+        targetless=True,
+        unified_msg_origin="cron:OtherMessage:parent-job",
+        get_sender_id=lambda: "astrbot",
+    )
+    context = SimpleNamespace(
+        context=SimpleNamespace(
+            context=SimpleNamespace(cron_manager=cron_mgr),
+            event=event,
+        )
+    )
+
+    result = await tool.call(
+        context,
+        action="create",
+        note="nested task",
+        cron_expression="0 9 * * *",
+    )
+
+    assert result.startswith("Scheduled future task job-1")
+    assert cron_mgr.add_active_job.await_args.kwargs["payload"]["session"] == ""
+
+
+@pytest.mark.asyncio
 async def test_future_task_edit_updates_existing_job():
     """Edit mode should update note and one-time scheduling fields."""
     tool = FutureTaskTool()
@@ -114,15 +146,11 @@ async def test_future_task_edit_updates_existing_job():
         "job-1",
         name="new name",
         description="new note",
-        run_once=True,
-        cron_expression=None,
-        payload={
-            "session": "test:private:session",
-            "sender_id": "user-1",
+        payload_patch={
             "note": "new note",
-            "origin": "tool",
             "run_at": "2026-02-02T08:00:00+08:00",
         },
+        run_once=True,
     )
     assert result == "Updated future task job-1 (new name)."
 
@@ -135,9 +163,7 @@ async def test_future_task_edit_updates_existing_job():
         ("delete", {}, "delete"),
     ],
 )
-async def test_future_task_rejects_another_group_member(
-    action, extra, expected_action
-):
+async def test_future_task_rejects_another_group_member(action, extra, expected_action):
     tool = FutureTaskTool()
     job = SimpleNamespace(
         job_id="job-other",
@@ -167,9 +193,7 @@ async def test_future_task_rejects_another_group_member(
     )
 
     assert "created by another member of this group chat" in result
-    assert (
-        f"only the member who created it can {expected_action} it" in result.lower()
-    )
+    assert f"only the member who created it can {expected_action} it" in result.lower()
     cron_mgr.update_job.assert_not_awaited()
     cron_mgr.delete_job.assert_not_awaited()
 

@@ -21,7 +21,7 @@ _AUTH_HEADER_PATTERN = re.compile(
     rf"(?i)(?P<prefix>\bauthorization\s*:\s*bearer\s+){_BEARER_TOKEN}"
 )
 _BEARER_PATTERN = re.compile(rf"(?i)(?P<prefix>\bbearer\s+){_BEARER_TOKEN}")
-_SK_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b")
+_SK_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")
 
 
 def sanitize_control_chars(

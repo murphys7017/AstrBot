@@ -1,3 +1,29 @@
+self_upstream_absorption_20261217:
+  date: '2026-12-17'
+  class: feature
+  risk: high
+  status: in_progress_pending_twenty_update_review
+  scope: >-
+    Continue adapting selected official AstrBot master updates into the local
+    runtime and dashboard architecture. Do not merge the official branch or
+    include ongoing Prompt optimization. Preserve debug.log as user data.
+  assumptions: >-
+    Official implementations may be rewritten when their behavior is valuable
+    but their runtime boundaries differ. Avoid counting equivalent local
+    behavior as a new absorption.
+  progress: >-
+    Seven selected updates are present in the uncommitted batch. Upstream/master
+    is refreshed to 6a529350b0242b01a9641d635879feb4532cda94. The latest
+    targetless Cron behavior was adapted locally; global KB fusion was already
+    present and the subagent hook patch has no matching local lifecycle boundary.
+  validation: >-
+    Focused Cron/proactive/message-tool run passed with 84 tests and one
+    unrelated Prompt hook mutation test deselected. Dashboard typecheck, Shiki
+    runtime test, and git diff --check passed.
+  limitations: >-
+    Do not review or commit this absorption batch until twenty selected updates
+    have accumulated. Untracked debug.log is excluded from any future commit.
+
 self_prompt_cache_optimization_20261215:
   date: '2026-12-16'
   class: feature

@@ -10,6 +10,7 @@ from astrbot.core.core_request_preparation import (
     CoreRequestPreparationStopped,
     begin_core_request_lifecycle,
 )
+from astrbot.core.cron.events import CronMessageEvent
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.deadline import TurnDeadlineBudget, TurnDeadlineExceeded
 from astrbot.core.execution import (
@@ -27,6 +28,22 @@ from astrbot.core.proactive_agent_turn import run_proactive_agent_turn
 from astrbot.core.prompt.context_types import ContextPack
 from astrbot.core.provider.entities import LLMResponse
 from astrbot.core.star.star_handler import EventType
+
+
+@pytest.mark.asyncio
+async def test_targetless_cron_event_suppresses_visible_send():
+    context = SimpleNamespace(send_message=AsyncMock(return_value=False))
+    event = CronMessageEvent(
+        context=context,
+        session=MessageSession("cron", MessageType.OTHER_MESSAGE, "job-1"),
+        message="run",
+        targetless=True,
+    )
+
+    await event.send(None)
+    await event.send("message")
+
+    context.send_message.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -127,6 +144,7 @@ async def test_proactive_agent_turn_applies_validated_max_agent_step(
         prompt="",
         require_delivery_tool=False,
         include_history_fences=False,
+        targetless=True,
     )
     if response_role == "err":
         with pytest.raises(
@@ -140,6 +158,7 @@ async def test_proactive_agent_turn_applies_validated_max_agent_step(
     assert result is not None
     assert loop_max_steps == [expected_max_step]
     assert result.event.plugins_name == []
+    assert result.event.targetless is True
     assert result.delivery_confirmed is False
 
 

@@ -56,6 +56,16 @@ Body.
 
 
 @pytest.mark.asyncio
+async def test_markdown_chunker_does_not_partially_match_deeper_headings():
+    chunker = MarkdownChunker(max_heading_depth=2)
+
+    sections = chunker._parse_sections("# Top\n\n## Sub\n\n### Deep\n\ndetails\n")
+
+    assert len(sections) == 2
+    assert "### Deep" in sections[-1].text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("chunker", "kwargs"),
     [

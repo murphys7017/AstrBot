@@ -79,6 +79,7 @@ class SQLiteDatabase(BaseDatabase):
             await self._ensure_chatui_project_workspace_columns(conn)
             await self._ensure_personal_runtime_state_columns(conn)
             await self._ensure_cron_execution_columns(conn)
+            await self._ensure_cron_interval_columns(conn)
             await conn.commit()
 
     async def _ensure_cron_execution_columns(self, conn) -> None:
@@ -88,6 +89,18 @@ class SQLiteDatabase(BaseDatabase):
             ("revision", "INTEGER NOT NULL DEFAULT 0"),
             ("last_execution_id", "VARCHAR(64)"),
             ("delivery_status", "VARCHAR(32)"),
+        ):
+            if name not in columns:
+                await conn.execute(
+                    text(f"ALTER TABLE cron_jobs ADD COLUMN {name} {definition}")
+                )
+
+    async def _ensure_cron_interval_columns(self, conn) -> None:
+        result = await conn.execute(text("PRAGMA table_info(cron_jobs)"))
+        columns = {row[1] for row in result.fetchall()}
+        for name, definition in (
+            ("interval_seconds", "INTEGER"),
+            ("interval_anchor_at", "DATETIME"),
         ):
             if name not in columns:
                 await conn.execute(
@@ -2426,6 +2439,8 @@ class SQLiteDatabase(BaseDatabase):
         job_type: str,
         cron_expression: str | None,
         *,
+        interval_seconds: int | None = None,
+        interval_anchor_at: datetime | None = None,
         timezone: str | None = None,
         payload: dict | None = None,
         description: str | None = None,
@@ -2442,6 +2457,8 @@ class SQLiteDatabase(BaseDatabase):
                     name=name,
                     job_type=job_type,
                     cron_expression=cron_expression,
+                    interval_seconds=interval_seconds,
+                    interval_anchor_at=interval_anchor_at,
                     timezone=timezone,
                     payload=payload or {},
                     description=description,
@@ -2463,6 +2480,8 @@ class SQLiteDatabase(BaseDatabase):
         *,
         name: str | None | object = CRON_FIELD_NOT_SET,
         cron_expression: str | None | object = CRON_FIELD_NOT_SET,
+        interval_seconds: int | None | object = CRON_FIELD_NOT_SET,
+        interval_anchor_at: datetime | None | object = CRON_FIELD_NOT_SET,
         timezone: str | None | object = CRON_FIELD_NOT_SET,
         payload: dict | None | object = CRON_FIELD_NOT_SET,
         description: str | None | object = CRON_FIELD_NOT_SET,
@@ -2486,6 +2505,8 @@ class SQLiteDatabase(BaseDatabase):
                 for key, val in {
                     "name": name,
                     "cron_expression": cron_expression,
+                    "interval_seconds": interval_seconds,
+                    "interval_anchor_at": interval_anchor_at,
                     "timezone": timezone,
                     "payload": payload,
                     "description": description,

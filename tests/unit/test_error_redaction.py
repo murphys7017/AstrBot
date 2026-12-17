@@ -28,6 +28,7 @@ def test_redact_sensitive_text_hides_hyphenated_sk_tokens():
 
 def test_redact_sensitive_text_hides_modern_provider_keys_and_complete_bearer_tokens():
     keys = (
+        "sk-abcdefghijklmnopqrstuvwxyz",
         "sk-proj-abcdefghijklmnopqrstuvwxyz123456",
         "sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
     )
@@ -35,6 +36,10 @@ def test_redact_sensitive_text_hides_modern_provider_keys_and_complete_bearer_to
         redacted = redact_sensitive_text(f"provider rejected key {key}")
         assert key not in redacted
         assert redacted == "provider rejected key [REDACTED]"
+
+    assert redact_sensitive_text("sk-abc is not a complete API key") == (
+        "sk-abc is not a complete API key"
+    )
 
     for prefix in ("Bearer ", "Authorization: Bearer "):
         token = "abc+/._~-token=="

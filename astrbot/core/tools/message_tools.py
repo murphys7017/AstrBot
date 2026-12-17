@@ -338,6 +338,15 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
             else:
                 return f"error: invalid session: {session}"
 
+        if (
+            getattr(context.context.event, "targetless", False) is True
+            and str(target_session) == current_session
+        ):
+            return (
+                "error: this scheduled task has no default delivery target; "
+                "specify an explicit target session to send a message."
+            )
+
         message_chain = MessageChain(chain=components)
         if str(target_session) == current_session:
             delivered = await context.context.context.send_message(

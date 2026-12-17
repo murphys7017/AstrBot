@@ -88,18 +88,57 @@
     "type": {
       "once": "一次性",
       "recurring": "循环",
+      "interval": "固定间隔",
       "activeAgent": "Active Agent",
       "workflow": "Workflow",
       "unknown": "{type}"
     },
     "timezoneLocal": "本地时区",
+    "fixedInterval": "每 {interval}",
     "notAvailable": "—"
+  },
+  "filters": {
+    "search": "搜索任务",
+    "session": "投递会话",
+    "allSessions": "所有会话",
+    "noSession": "无投递会话",
+    "noMatches": "没有匹配的任务"
   },
   "form": {
     "title": "新建任务",
     "editTitle": "编辑任务",
     "chatHint": "你可以直接通过聊天的方式来让 AstrBot 创建未来任务，而不必在此添加。",
     "runOnce": "一次性任务",
+    "scheduleMode": "执行方式",
+    "scheduleModes": {
+      "once": "单次",
+      "cron": "Cron",
+      "interval": "固定间隔",
+      "daily": "每天",
+      "weekly": "每周",
+      "monthly": "每月"
+    },
+    "intervalEvery": "间隔数值",
+    "intervalUnit": "单位",
+    "intervalUnits": {
+      "minutes": "分钟",
+      "hours": "小时",
+      "days": "天"
+    },
+    "dailyTime": "执行时间",
+    "weeklyDay": "星期",
+    "weeklyTime": "执行时间",
+    "monthlyDay": "每月日期",
+    "monthlyTime": "执行时间",
+    "weekdays": {
+      "sunday": "星期日",
+      "monday": "星期一",
+      "tuesday": "星期二",
+      "wednesday": "星期三",
+      "thursday": "星期四",
+      "friday": "星期五",
+      "saturday": "星期六"
+    },
     "name": "任务名称",
     "note": "任务说明",
     "cron": "Cron 表达式",
@@ -119,6 +158,10 @@
     "noteRequired": "请填写说明",
     "cronRequired": "请填写 Cron 表达式",
     "runAtRequired": "请选择执行时间",
+    "intervalRequired": "请输入有效的固定间隔",
+    "dailyTimeRequired": "请选择每天的执行时间",
+    "weeklyTimeRequired": "请选择有效的星期和执行时间",
+    "monthlyTimeRequired": "请选择有效的日期和执行时间",
     "createSuccess": "创建成功",
     "createFailed": "创建失败",
     "runStarted": "已开始执行",

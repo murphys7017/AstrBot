@@ -193,6 +193,20 @@ async def test_send_message_reports_failed_delivery_without_dedupe(session):
 
 
 @pytest.mark.asyncio
+async def test_targetless_cron_cannot_send_to_its_internal_session():
+    ctx = _make_context(current_session="cron:OtherMessage:job-1")
+    ctx.context.event.targetless = True
+
+    result = await SendMessageToUserTool().call(
+        ctx,
+        messages=[{"type": "plain", "text": "hello"}],
+    )
+
+    assert "no default delivery target" in result
+    ctx.context.context.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_send_message_other_session_does_not_record_current_text():
     """Messages sent to another session do not affect current-session dedupe."""
     tool = SendMessageToUserTool()

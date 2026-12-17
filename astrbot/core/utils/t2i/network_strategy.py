@@ -15,6 +15,8 @@ from astrbot.core.utils.t2i.template_manager import TemplateManager
 from . import RenderStrategy
 
 ASTRBOT_T2I_DEFAULT_ENDPOINT = "https://t2i.soulter.top/text2img"
+T2I_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60, connect=10)
+T2I_NON_RETRYABLE_STATUS_CODES = frozenset({400, 413, 415, 422})
 SHIKI_RUNTIME_SCRIPT_ID = "astrbot-t2i-shiki-runtime"
 SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(r"\{\{\s*shiki_runtime\s*\|\s*safe\s*\}\}")
 JINJA_SYNTAX_PATTERN = re.compile(r"\{[{%#]")
@@ -147,6 +149,7 @@ class NetworkRenderStrategy(RenderStrategy):
             self._session = aiohttp.ClientSession(
                 trust_env=True,
                 connector=build_tls_connector(),
+                timeout=T2I_REQUEST_TIMEOUT,
             )
             self._session_loop = loop
         return self._session
@@ -224,6 +227,7 @@ class NetworkRenderStrategy(RenderStrategy):
         endpoints = self.endpoints.copy() if self.endpoints else [self.BASE_RENDER_URL]
         random.shuffle(endpoints)
         last_exception = None
+        non_retryable = None
         session = self._get_session()
         for endpoint in endpoints:
             try:
@@ -232,7 +236,11 @@ class NetworkRenderStrategy(RenderStrategy):
                     json=post_data,
                 ) as resp:
                     if resp.status != 200:
-                        raise RuntimeError(f"HTTP {resp.status}")
+                        error = RuntimeError(f"HTTP {resp.status}")
+                        if resp.status in T2I_NON_RETRYABLE_STATUS_CODES:
+                            non_retryable = error
+                            break
+                        raise error
                     if return_url:
                         result = await resp.json()
                         image_id = (
@@ -267,6 +275,11 @@ class NetworkRenderStrategy(RenderStrategy):
                 last_exception = e
                 logger.warning(f"Endpoint {endpoint} failed: {e}, trying next...")
                 continue
+        if non_retryable is not None:
+            raise RuntimeError(
+                "Render endpoint rejected request: "
+                f"{non_retryable!s}"
+            ) from non_retryable
         # 全部失败
         logger.error(f"All endpoints failed: {last_exception}")
         raise RuntimeError(f"All endpoints failed: {last_exception}")

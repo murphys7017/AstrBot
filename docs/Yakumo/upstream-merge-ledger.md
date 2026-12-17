@@ -2592,3 +2592,38 @@ Validation:
 - Scoped Ruff checks, Ruff format checks, locale JSON parsing, and
   `git diff --check` passed.
 - Prompt optimization remained outside the batch.
+
+## 2026-12-17 Targetless Cron Follow-up
+
+Refreshed `upstream/master` to `6a529350b0242b01a9641d635879feb4532cda94`.
+
+Absorbed by local adaptation:
+
+- `880305bb8` (`#11670`): retain the local proactive-turn architecture while
+  marking Cron executions without a delivery target as targetless. Suppress
+  implicit sends to the synthetic Cron session, reject the send tool's implicit
+  current-session target, and keep nested future tasks targetless.
+
+Already equivalent locally:
+
+- `637a2d2af` (`#11969`): Dashboard knowledge-base retrieval already passes
+  the configured global fusion limit and dense weight.
+- `39458dc6b` (`#10373`): the current uncommitted batch already preserves
+  fixed interval anchors across scheduler restarts and schema migration.
+
+Not applicable to the local runtime:
+
+- `6a529350b` (`#11950`): the local handoff path uses `tool_loop_agent` with
+  default no-op runner hooks; the upstream `DelegatedAgentSession` and
+  `MainAgentHooks` integration points do not exist here. No lifecycle rewrite
+  was needed for this update.
+
+Validation:
+
+- Cron, proactive-turn, and message-tool regression run: 84 passed, 1
+  pre-existing Prompt hook mutation test deselected after it rejected the
+  protected prompt field.
+- Dashboard typecheck and Shiki runtime test passed.
+- `git diff --check` passed.
+- The current uncommitted absorption batch contains seven selected updates.
+  Review and commit remain deferred until twenty updates are accumulated.

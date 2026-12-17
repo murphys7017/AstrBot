@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
+from sqlalchemy import text
 
 from astrbot.core.cron.manager import (
     CronJobManager,
@@ -15,6 +16,66 @@ from astrbot.core.cron.manager import (
 )
 from astrbot.core.db.po import CronJob
 from astrbot.core.db.sqlite import SQLiteDatabase
+
+
+@pytest.mark.asyncio
+async def test_fixed_interval_preserves_anchor_across_restart(tmp_path):
+    db = SQLiteDatabase(str(tmp_path / "interval.db"))
+    manager = CronJobManager(db)
+    await db.initialize()
+    try:
+        job = await manager.add_active_job(
+            name="fixed interval",
+            cron_expression=None,
+            payload={"note": "interval smoke"},
+            interval_seconds=3600,
+        )
+        anchor = job.interval_anchor_at
+        assert anchor is not None
+        saved = await db.get_cron_job(job.job_id)
+        assert saved is not None
+        assert saved.interval_seconds == 3600
+        expected = anchor.replace(tzinfo=UTC) + timedelta(hours=1)
+        assert saved.next_run_time.replace(tzinfo=UTC) == expected
+
+        await manager.shutdown()
+        await manager.start(MagicMock())
+        restored = await db.get_cron_job(job.job_id)
+        assert restored is not None
+        assert restored.interval_anchor_at == anchor
+        assert restored.next_run_time.replace(tzinfo=UTC) == expected
+    finally:
+        await manager.shutdown()
+        await db.engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_cron_interval_columns_migrate_existing_jobs(tmp_path):
+    db = SQLiteDatabase(str(tmp_path / "legacy-cron.db"))
+    await db.initialize()
+    try:
+        job = await db.create_cron_job(
+            name="legacy",
+            job_type="active_agent",
+            cron_expression="0 9 * * *",
+        )
+        async with db.engine.begin() as conn:
+            await conn.execute(
+                text("ALTER TABLE cron_jobs DROP COLUMN interval_seconds")
+            )
+            await conn.execute(
+                text("ALTER TABLE cron_jobs DROP COLUMN interval_anchor_at")
+            )
+
+        await db.initialize()
+        await db.initialize()
+        restored = await db.get_cron_job(job.job_id)
+        assert restored is not None
+        assert restored.cron_expression == "0 9 * * *"
+        assert restored.interval_seconds is None
+        assert restored.interval_anchor_at is None
+    finally:
+        await db.engine.dispose()
 
 
 @pytest.mark.asyncio

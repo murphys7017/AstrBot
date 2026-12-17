@@ -221,7 +221,7 @@ class MarkdownChunker(BaseChunker):
     def _parse_sections(self, text: str) -> list[_Section]:
         fenced_ranges = self._find_fenced_code_ranges(text)
         heading_pattern = re.compile(
-            r"^(#{1," + str(self.max_heading_depth) + r"})\s*(.+)$",
+            r"^(#{1," + str(self.max_heading_depth) + r"})(?!#)[ \t]*(.+)$",
             re.MULTILINE,
         )
 
