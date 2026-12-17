@@ -533,22 +533,40 @@ class ProviderAnthropic(Provider):
             content = msg.get("content")
             if role == "assistant":
                 pending_tool_use_ids = set()
+                seen_ids: set[str] = set()
                 if isinstance(content, list):
                     for block in content:
                         if isinstance(block, dict) and block.get("type") == "tool_use":
                             tool_use_id = block.get("id")
-                            if tool_use_id:
-                                pending_tool_use_ids.add(tool_use_id)
+                            if isinstance(tool_use_id, str) and tool_use_id:
+                                if tool_use_id in seen_ids:
+                                    pending_tool_use_ids.discard(tool_use_id)
+                                else:
+                                    seen_ids.add(tool_use_id)
+                                    pending_tool_use_ids.add(tool_use_id)
                 sanitized.append(msg)
+                continue
+
+            if role == "user" and content == "":
+                pending_tool_use_ids = set()
                 continue
 
             if role == "user" and isinstance(content, list):
                 tool_results: list[Any] = []
                 other_blocks: list[Any] = []
                 for block in content:
+                    if (
+                        isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and block.get("text") == ""
+                    ):
+                        continue
                     if isinstance(block, dict) and block.get("type") == "tool_result":
                         tool_use_id = block.get("tool_use_id")
-                        if tool_use_id in pending_tool_use_ids:
+                        if (
+                            isinstance(tool_use_id, str)
+                            and tool_use_id in pending_tool_use_ids
+                        ):
                             tool_results.append(block)
                             pending_tool_use_ids.remove(tool_use_id)
                         continue
@@ -563,8 +581,45 @@ class ProviderAnthropic(Provider):
             sanitized.append(msg)
             pending_tool_use_ids = set()
 
+        cleaned: list[Any] = []
+        for index, msg in enumerate(sanitized):
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "assistant"
+                and isinstance(msg.get("content"), list)
+            ):
+                next_msg = sanitized[index + 1] if index + 1 < len(sanitized) else None
+                matched_ids = (
+                    {
+                        block["tool_use_id"]
+                        for block in next_msg["content"]
+                        if isinstance(block, dict)
+                        and block.get("type") == "tool_result"
+                        and isinstance(block.get("tool_use_id"), str)
+                    }
+                    if isinstance(next_msg, dict)
+                    and next_msg.get("role") == "user"
+                    and isinstance(next_msg.get("content"), list)
+                    else set()
+                )
+                blocks = [
+                    block
+                    for block in msg["content"]
+                    if not (
+                        isinstance(block, dict) and block.get("type") == "tool_use"
+                    )
+                    or (
+                        isinstance(block.get("id"), str)
+                        and block["id"] in matched_ids
+                    )
+                ]
+                if not blocks:
+                    continue
+                msg = {**msg, "content": blocks}
+            cleaned.append(msg)
+
         payloads["messages"] = ProviderAnthropic._merge_consecutive_anthropic_messages(
-            sanitized
+            cleaned
         )
 
     async def _convert_context_image_url(self, url: str) -> dict | None:

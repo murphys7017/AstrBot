@@ -418,7 +418,7 @@ class ResultDecorateStage(Stage):
                             use_network=policy.t2i_use_network,
                             template_name=policy.t2i_active_template,
                         )
-                    except BaseException:
+                    except Exception:
                         logger.error("文本转图片失败，使用文本发送。")
                         return
                     if time.time() - render_start > 3:

@@ -80,6 +80,10 @@ const readmeLoading = ref(false);
 const readmeError = ref("");
 const readmeEmpty = ref(false);
 const renderedReadme = ref("");
+const changelogLoading = ref(false);
+const changelogError = ref("");
+const changelogEmpty = ref(false);
+const renderedChangelog = ref("");
 const expandedCommandGroups = ref(new Set());
 const logoLoadFailed = ref(false);
 const detailPageRef = ref(null);
@@ -92,11 +96,9 @@ const pluginPages = computed(() =>
   (Array.isArray(props.plugin?.views)
     ? props.plugin.views
     : Array.isArray(props.plugin?.pages)
-      ? props.plugin.pages
-      : []
-  ).filter(
-    (page) => typeof page === "string" && page.trim().length > 0,
-  ),
+    ? props.plugin.pages
+    : []
+  ).filter((page) => typeof page === "string" && page.trim().length > 0),
 );
 
 const displayName = computed(() => pluginName(props.plugin));
@@ -105,7 +107,9 @@ const detailSourceTab = computed(() =>
 );
 const isMarketDetail = computed(() => detailSourceTab.value === "market");
 const detailParentTitle = computed(() =>
-  isMarketDetail.value ? tm("tabs.market") : tm("titles.installedAstrBotPlugins"),
+  isMarketDetail.value
+    ? tm("tabs.market")
+    : tm("titles.installedAstrBotPlugins"),
 );
 
 const pluginDesc = computed(() => {
@@ -123,7 +127,9 @@ const logoSrc = computed(() => {
   if (logoLoadFailed.value) {
     return defaultPluginIcon;
   }
-  return typeof logo === "string" && logo.trim().length ? logo : defaultPluginIcon;
+  return typeof logo === "string" && logo.trim().length
+    ? logo
+    : defaultPluginIcon;
 });
 
 const authorDisplay = computed(() => {
@@ -167,21 +173,24 @@ const contributorsDisplay = computed(() => {
       typeof contributor.contact?.email === "string"
         ? contributor.contact.email.trim()
         : "";
-    return [{
-      name: name.trim(),
-      email,
-      emailHref: /^[^\s@]+@[^\s@]+$/.test(email)
-        ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
-        : "",
-      homepageHref: safeHttpsHref(contributor.contact?.homepage),
-    }];
+    return [
+      {
+        name: name.trim(),
+        email,
+        emailHref: /^[^\s@]+@[^\s@]+$/.test(email)
+          ? `mailto:${encodeURIComponent(email).replace("%40", "@")}`
+          : "",
+        homepageHref: safeHttpsHref(contributor.contact?.homepage),
+      },
+    ];
   });
 });
 
 const fundingDisplay = computed(() => {
   const links = props.plugin?.links || props.marketPlugin?.links;
   const funding = links?.funding;
-  if (!funding || typeof funding !== "object" || Array.isArray(funding)) return [];
+  if (!funding || typeof funding !== "object" || Array.isArray(funding))
+    return [];
   const labels = {
     github: "GitHub Sponsors",
     afdian: tm("detail.info.fundingAfdian"),
@@ -204,7 +213,8 @@ const fundingDisplay = computed(() => {
 });
 
 const categoryDisplay = computed(() => {
-  const rawCategory = props.plugin.category || props.marketPlugin?.category || "";
+  const rawCategory =
+    props.plugin.category || props.marketPlugin?.category || "";
   const category = String(rawCategory || "").trim();
   if (!category) return "";
 
@@ -227,7 +237,9 @@ const authorWebsite = computed(() => {
   );
 });
 
-const repoUrl = computed(() => props.plugin.repo || props.marketPlugin?.repo || "");
+const repoUrl = computed(
+  () => props.plugin.repo || props.marketPlugin?.repo || "",
+);
 
 const firstPresentValue = (...values) =>
   values.find(
@@ -239,11 +251,16 @@ const firstPresentValue = (...values) =>
   );
 
 const versionDisplay = computed(() =>
-  String(firstPresentValue(props.plugin.version, props.marketPlugin?.version) || "").trim(),
+  String(
+    firstPresentValue(props.plugin.version, props.marketPlugin?.version) || "",
+  ).trim(),
 );
 
 const starsDisplay = computed(() => {
-  const value = firstPresentValue(props.plugin.stars, props.marketPlugin?.stars);
+  const value = firstPresentValue(
+    props.plugin.stars,
+    props.marketPlugin?.stars,
+  );
   return value === undefined ? "" : String(value);
 });
 
@@ -278,7 +295,10 @@ const tagsDisplay = computed(() => {
 
 const astrbotVersionDisplay = computed(() =>
   String(
-    firstPresentValue(props.plugin.astrbot_version, props.marketPlugin?.astrbot_version) || "",
+    firstPresentValue(
+      props.plugin.astrbot_version,
+      props.marketPlugin?.astrbot_version,
+    ) || "",
   ).trim(),
 );
 
@@ -293,7 +313,11 @@ const supportPlatformsDisplay = computed(() => {
 
 const infoRows = computed(() => {
   const rows = [
-    { label: tm("detail.info.version"), value: versionDisplay.value, optional: true },
+    {
+      label: tm("detail.info.version"),
+      value: versionDisplay.value,
+      optional: true,
+    },
     contributorsDisplay.value.length
       ? {
           label: tm("detail.info.contributors"),
@@ -301,8 +325,16 @@ const infoRows = computed(() => {
           kind: "contributors",
         }
       : { label: tm("detail.info.author"), value: authorDisplay.value },
-    { label: tm("detail.info.category"), value: categoryDisplay.value, optional: true },
-    { label: tm("detail.info.stars"), value: starsDisplay.value, optional: true },
+    {
+      label: tm("detail.info.category"),
+      value: categoryDisplay.value,
+      optional: true,
+    },
+    {
+      label: tm("detail.info.stars"),
+      value: starsDisplay.value,
+      optional: true,
+    },
     {
       label: tm("detail.info.updatedAt"),
       value: updatedAtDisplay.value,
@@ -359,14 +391,18 @@ const infoRows = computed(() => {
   }
 
   return rows.filter(
-    (row) => !row.optional || (Array.isArray(row.value) ? row.value.length > 0 : row.value),
+    (row) =>
+      !row.optional ||
+      (Array.isArray(row.value) ? row.value.length > 0 : row.value),
   );
 });
 
 const normalizeHandlerList = (source) => {
   if (!source || typeof source !== "object") return [];
   if (Array.isArray(source.handlers)) {
-    return source.handlers.filter((handler) => handler && typeof handler === "object");
+    return source.handlers.filter(
+      (handler) => handler && typeof handler === "object",
+    );
   }
   if (Array.isArray(source.command_handlers)) {
     return source.command_handlers.filter(
@@ -375,7 +411,11 @@ const normalizeHandlerList = (source) => {
   }
   if (Array.isArray(source.commands)) {
     return source.commands
-      .filter((command) => command && (typeof command === "string" || typeof command === "object"))
+      .filter(
+        (command) =>
+          command &&
+          (typeof command === "string" || typeof command === "object"),
+      )
       .map((command) =>
         typeof command === "string"
           ? { cmd: command, type: "指令" }
@@ -505,7 +545,10 @@ const buildCommandHandlerRows = (commandHandlers) => {
         return [
           {
             kind: "handler",
-            key: only.handler.handler_full_name || only.handler.handler_name || only.handler.cmd,
+            key:
+              only.handler.handler_full_name ||
+              only.handler.handler_name ||
+              only.handler.cmd,
             handler: only.handler,
             displayCommand: getHandlerCommand(only.handler),
           },
@@ -625,8 +668,8 @@ const updateHeaderStuckState = () => {
   if (!headerEl) return;
   const scrollTop =
     detailScrollContainer && detailScrollContainer !== window
-    ? detailScrollContainer.scrollTop
-    : window.scrollY || 0;
+      ? detailScrollContainer.scrollTop
+      : window.scrollY || 0;
   const containerTop =
     detailScrollContainer && detailScrollContainer !== window
       ? detailScrollContainer.getBoundingClientRect().top
@@ -644,6 +687,19 @@ const updateHeaderStuckState = () => {
 
 let detailScrollContainer = null;
 let readmeRequestId = 0;
+let changelogRequestId = 0;
+
+const fetchRemoteDocument = async (url) => {
+  const response = await axios.get(url, {
+    timeout: 10000,
+    responseType: "text",
+    transformResponse: [(data) => data],
+    validateStatus: (status) =>
+      (status >= 200 && status < 300) || status === 404 || status === 410,
+  });
+  if ([204, 404, 410].includes(response.status)) return "";
+  return typeof response.data === "string" ? response.data : "";
+};
 
 const fetchReadme = async () => {
   if (!props.plugin?.name) return;
@@ -653,11 +709,6 @@ const fetchReadme = async () => {
   readmeError.value = "";
   readmeEmpty.value = false;
   renderedReadme.value = "";
-
-  if (isMarketDetail.value) {
-    readmeLoading.value = false;
-    return;
-  }
 
   const inlineReadme =
     props.plugin.readme ||
@@ -669,10 +720,39 @@ const fetchReadme = async () => {
     props.marketPlugin?.readme_content ||
     props.marketPlugin?.docs ||
     "";
-
-  if (inlineReadme) {
+  if (typeof inlineReadme === "string" && inlineReadme.trim()) {
     renderedReadme.value = renderMarkdown(inlineReadme);
     readmeLoading.value = false;
+    return;
+  }
+
+  if (isMarketDetail.value) {
+    const url = safeHttpsHref(
+      props.plugin?.readme_url || props.marketPlugin?.readme_url,
+    );
+    if (!url) {
+      readmeEmpty.value = true;
+      readmeLoading.value = false;
+      return;
+    }
+
+    try {
+      const content = await fetchRemoteDocument(url);
+      if (requestId !== readmeRequestId) return;
+      if (!content.trim()) {
+        readmeEmpty.value = true;
+        return;
+      }
+      renderedReadme.value = renderMarkdown(content);
+    } catch (err) {
+      if (requestId === readmeRequestId) {
+        readmeError.value = err?.message || String(err);
+      }
+    } finally {
+      if (requestId === readmeRequestId) {
+        readmeLoading.value = false;
+      }
+    }
     return;
   }
 
@@ -706,13 +786,63 @@ const fetchReadme = async () => {
   }
 };
 
-const showDocsSection = computed(() => !isMarketDetail.value);
+const fetchChangelog = async () => {
+  const requestId = ++changelogRequestId;
+  changelogLoading.value = true;
+  changelogError.value = "";
+  changelogEmpty.value = false;
+  renderedChangelog.value = "";
+
+  const url = safeHttpsHref(
+    props.plugin?.changelog_url || props.marketPlugin?.changelog_url,
+  );
+  if (!url) {
+    changelogEmpty.value = true;
+    changelogLoading.value = false;
+    return;
+  }
+
+  try {
+    const content = await fetchRemoteDocument(url);
+    if (requestId !== changelogRequestId) return;
+    if (!content.trim()) {
+      changelogEmpty.value = true;
+      return;
+    }
+    renderedChangelog.value = renderMarkdown(content);
+  } catch (err) {
+    if (requestId === changelogRequestId) {
+      changelogError.value = err?.message || String(err);
+    }
+  } finally {
+    if (requestId === changelogRequestId) {
+      changelogLoading.value = false;
+    }
+  }
+};
+
+const marketReadmeUrl = computed(() =>
+  safeHttpsHref(props.plugin?.readme_url || props.marketPlugin?.readme_url),
+);
+const marketChangelogUrl = computed(() =>
+  safeHttpsHref(
+    props.plugin?.changelog_url || props.marketPlugin?.changelog_url,
+  ),
+);
+const showDocsSection = computed(
+  () => !isMarketDetail.value || Boolean(marketReadmeUrl.value),
+);
+const showChangelogSection = computed(
+  () => isMarketDetail.value && Boolean(marketChangelogUrl.value),
+);
 
 const fetchConfigOptions = async () => {
   try {
     const response = await axios.get("/api/config/abconfs");
     configOptions.value = response.data?.data?.info_list || [];
-    if (!configOptions.value.some((item) => item.id === selectedConfigId.value)) {
+    if (
+      !configOptions.value.some((item) => item.id === selectedConfigId.value)
+    ) {
       selectedConfigId.value = configOptions.value[0]?.id || "default";
     }
   } catch {
@@ -721,17 +851,25 @@ const fetchConfigOptions = async () => {
 };
 
 watch(
-  () => props.plugin?.name,
+  () => [
+    props.plugin?.name,
+    detailSourceTab.value,
+    marketReadmeUrl.value,
+    marketChangelogUrl.value,
+  ],
   () => {
     logoLoadFailed.value = false;
+    detailTab.value = "overview";
     fetchReadme();
+    if (showChangelogSection.value) fetchChangelog();
   },
   { immediate: true },
 );
 
 onMounted(() => {
   fetchConfigOptions();
-  detailScrollContainer = detailPageRef.value?.closest(".page-content") || window;
+  detailScrollContainer =
+    detailPageRef.value?.closest(".page-content") || window;
   updateHeaderStuckState();
   detailScrollContainer.addEventListener("scroll", updateHeaderStuckState, {
     passive: true,
@@ -740,6 +878,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   readmeRequestId += 1;
+  changelogRequestId += 1;
   detailScrollContainer?.removeEventListener("scroll", updateHeaderStuckState);
   detailScrollContainer = null;
 });
@@ -776,12 +915,27 @@ onBeforeUnmount(() => {
       </v-card-text>
     </v-card>
 
-    <v-tabs v-model="detailTab" class="detail-tabs" density="compact" color="primary">
+    <v-tabs
+      v-model="detailTab"
+      class="detail-tabs"
+      density="compact"
+      color="primary"
+    >
       <v-tab value="overview">{{ tm("detail.overviewTab") }}</v-tab>
       <v-tab value="capabilities">{{ tm("detail.capabilitiesTab") }}</v-tab>
+      <v-tab v-if="showDocsSection" value="docs">{{
+        tm("detail.docsTitle")
+      }}</v-tab>
+      <v-tab v-if="showChangelogSection" value="changelog">
+        {{ tm("detail.changelogTitle") }}
+      </v-tab>
     </v-tabs>
 
-    <section v-if="pluginPages.length" v-show="detailTab === 'overview'" class="detail-section">
+    <section
+      v-if="pluginPages.length"
+      v-show="detailTab === 'overview'"
+      class="detail-section"
+    >
       <h3 class="detail-section__title">{{ tm("detail.pages") }}</h3>
       <div class="plugin-pages-list">
         <v-btn
@@ -818,7 +972,11 @@ onBeforeUnmount(() => {
       </v-card>
     </section>
 
-    <section v-if="groupedHandlerSections.length" v-show="detailTab === 'capabilities'" class="detail-section">
+    <section
+      v-if="groupedHandlerSections.length"
+      v-show="detailTab === 'capabilities'"
+      class="detail-section"
+    >
       <h3 class="detail-section__title">{{ tm("detail.contents") }}</h3>
       <div class="handler-groups">
         <div
@@ -829,7 +987,9 @@ onBeforeUnmount(() => {
           <div class="handler-group__title">
             <v-icon :icon="group.icon" size="20" />
             {{ group.title }}
-            <span class="handler-group__count">{{ group.handlers.length }}</span>
+            <span class="handler-group__count">{{
+              group.handlers.length
+            }}</span>
           </div>
           <v-card class="rounded-lg handler-card" variant="outlined">
             <v-table
@@ -845,7 +1005,9 @@ onBeforeUnmount(() => {
                     'command-row--sub': item.kind === 'subCommand',
                   }"
                 >
-                  <td class="detail-info-table__label detail-handler-table__name">
+                  <td
+                    class="detail-info-table__label detail-handler-table__name"
+                  >
                     <div class="command-cell">
                       <v-btn
                         v-if="item.kind === 'group'"
@@ -880,7 +1042,11 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="handler-row__desc">
                       <template v-if="item.kind === 'group'">
-                        {{ tm("detail.subCommandsCount", { count: item.children.length }) }}
+                        {{
+                          tm("detail.subCommandsCount", {
+                            count: item.children.length,
+                          })
+                        }}
                       </template>
                       <template v-else>
                         {{ item.handler.desc || tm("status.unknown") }}
@@ -895,9 +1061,15 @@ onBeforeUnmount(() => {
               <tbody>
                 <tr
                   v-for="handler in group.handlers"
-                  :key="handler.handler_full_name || handler.handler_name || handler.cmd"
+                  :key="
+                    handler.handler_full_name ||
+                    handler.handler_name ||
+                    handler.cmd
+                  "
                 >
-                  <td class="detail-info-table__label detail-handler-table__name">
+                  <td
+                    class="detail-info-table__label detail-handler-table__name"
+                  >
                     <div>
                       {{ getHandlerDisplayName(handler, group.key) }}
                     </div>
@@ -905,7 +1077,9 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="handler-row__desc">
                       <span
-                        v-if="group.key === 'hooks' && getHandlerTiming(handler)"
+                        v-if="
+                          group.key === 'hooks' && getHandlerTiming(handler)
+                        "
                         class="handler-row__timing"
                       >
                         {{ getHandlerTiming(handler) }}
@@ -1013,8 +1187,11 @@ onBeforeUnmount(() => {
       </v-card>
     </section>
 
-    <section v-if="showDocsSection" v-show="detailTab === 'overview'" class="detail-section">
-      <h3 class="detail-section__title">{{ tm("detail.docsTitle") }}</h3>
+    <section
+      v-if="showDocsSection"
+      v-show="detailTab === 'docs'"
+      class="detail-section"
+    >
       <v-card class="rounded-lg docs-card" variant="outlined">
         <v-card-text>
           <div v-if="readmeLoading" class="docs-state">
@@ -1040,6 +1217,42 @@ onBeforeUnmount(() => {
             v-else
             class="docs-markdown"
             v-html="renderedReadme"
+            @click="handleDocsClick"
+          ></div>
+        </v-card-text>
+      </v-card>
+    </section>
+
+    <section
+      v-if="showChangelogSection"
+      v-show="detailTab === 'changelog'"
+      class="detail-section"
+    >
+      <v-card class="rounded-lg docs-card" variant="outlined">
+        <v-card-text>
+          <div v-if="changelogLoading" class="docs-state">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <v-alert v-else-if="changelogError" type="error" variant="tonal">
+            {{ changelogError }}
+            <template #append>
+              <v-btn
+                size="small"
+                variant="text"
+                :loading="changelogLoading"
+                @click="fetchChangelog"
+              >
+                {{ tm("detail.retryReadme") }}
+              </v-btn>
+            </template>
+          </v-alert>
+          <div v-else-if="changelogEmpty" class="text-medium-emphasis">
+            {{ tm("detail.changelogEmpty") }}
+          </div>
+          <div
+            v-else
+            class="docs-markdown"
+            v-html="renderedChangelog"
             @click="handleDocsClick"
           ></div>
         </v-card-text>

@@ -731,6 +731,45 @@ def test_sanitize_assistant_messages_keeps_valid_tool_results_only():
     ]
 
 
+def test_sanitize_assistant_messages_removes_unmatched_tool_calls_and_empty_user_content():
+    payloads = {
+        "messages": [
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Preparing a tool call."},
+                    {
+                        "type": "tool_use",
+                        "id": "missing",
+                        "name": "read_file",
+                        "input": {},
+                    },
+                ],
+            },
+            {"role": "user", "content": ""},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "also-missing", "name": "read_file", "input": {}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": ""}],
+            },
+        ]
+    }
+
+    anthropic_source.ProviderAnthropic._sanitize_assistant_messages(payloads)
+
+    assert payloads["messages"] == [
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Preparing a tool call."}],
+        }
+    ]
+
+
 def test_sanitize_assistant_messages_removes_stale_duplicate_tool_result():
     payloads = {
         "messages": [

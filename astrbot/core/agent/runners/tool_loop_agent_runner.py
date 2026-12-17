@@ -22,7 +22,7 @@ from mcp.types import (
 )
 from tenacity import (
     AsyncRetrying,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -901,7 +901,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             candidate_has_stream_output = False
             try:
                 retrying = AsyncRetrying(
-                    retry=retry_if_exception_type(EmptyModelOutputError),
+                    retry=retry_if_exception(
+                        lambda exc: (
+                            isinstance(exc, EmptyModelOutputError)
+                            and not candidate_has_stream_output
+                        )
+                    ),
                     stop=stop_after_attempt(self.EMPTY_OUTPUT_RETRY_ATTEMPTS),
                     wait=wait_exponential(
                         multiplier=1,
@@ -919,8 +924,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 include_model=idx == 0
                             ):
                                 if resp.is_chunk:
-                                    has_stream_output = True
-                                    candidate_has_stream_output = True
+                                    if (
+                                        resp.completion_text
+                                        or resp.reasoning_content
+                                        or (
+                                            resp.result_chain
+                                            and resp.result_chain.chain
+                                        )
+                                    ):
+                                        has_stream_output = True
+                                        candidate_has_stream_output = True
                                     yield resp
                                     continue
 

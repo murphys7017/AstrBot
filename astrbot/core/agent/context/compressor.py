@@ -307,21 +307,48 @@ class LLMSummaryCompressor:
         )
         log_context_sanitize_stats(sanitize_stats)
 
-        # generate summary
+        # Retry once without media when multimodal history prevents compression.
+        response = None
+        first_error = None
         try:
             response = await self.provider.text_chat(contexts=sanitized_summary_contexts)
-            log_prompt_cache_cohort(
-                self.provider,
-                response,
-                origin="context_compressor",
-                target="history_checkpoint",
-                phase="history_summary",
-                stream=False,
-            )
-            summary_content = (response.completion_text or "").strip()
         except Exception as e:
-            logger.error(f"Failed to generate summary: {e}")
+            first_error = e
+
+        if response is None or response.role == "err":
+            text_only, text_only_stats = sanitize_contexts_by_modalities(
+                sanitized_summary_contexts, ["text", "tool_use"]
+            )
+            if text_only_stats.fixed_image_blocks or text_only_stats.fixed_audio_blocks:
+                logger.warning(
+                    "LLM context compression failed with media; retrying text-only."
+                )
+                try:
+                    response = await self.provider.text_chat(contexts=text_only)
+                except Exception as retry_error:
+                    logger.error(
+                        "Text-only history compression failed after %s: %s",
+                        type(first_error).__name__ if first_error else "error response",
+                        retry_error,
+                    )
+                    return messages
+            else:
+                if first_error is not None:
+                    logger.error(f"Failed to generate summary: {first_error}")
+                return messages
+
+        if response is None or response.role == "err":
             return messages
+
+        log_prompt_cache_cohort(
+            self.provider,
+            response,
+            origin="context_compressor",
+            target="history_checkpoint",
+            phase="history_summary",
+            stream=False,
+        )
+        summary_content = (response.completion_text or "").strip()
 
         if not summary_content:
             logger.warning("LLM context compression returned an empty summary.")

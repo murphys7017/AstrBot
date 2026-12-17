@@ -950,3 +950,44 @@ class TestContextManager:
         serialized = str(contexts)
         assert "[Image]" in serialized
         assert "image_url" not in serialized
+
+    @pytest.mark.asyncio
+    async def test_llm_compressor_retries_media_failure_with_text_only_history(self):
+        from astrbot.core.agent.context.compressor import LLMSummaryCompressor
+
+        provider = MockProvider()
+        provider.provider_config["modalities"] = ["text", "image", "audio", "tool_use"]
+        provider.text_chat = AsyncMock(
+            side_effect=[
+                LLMResponse(role="err", completion_text="unsupported media"),
+                LLMResponse(role="assistant", completion_text="summary"),
+            ]
+        )
+        compressor = LLMSummaryCompressor(
+            provider=provider,  # type: ignore[arg-type]
+            keep_recent_ratio=0,
+        )
+        messages = [
+            self.create_message("system", "system"),
+            Message(
+                role="user",
+                content=[
+                    TextPart(text="look"),
+                    ImageURLPart(
+                        image_url=ImageURLPart.ImageURL(url="file:///tmp/a.png")
+                    ),
+                ],
+            ),
+            self.create_message("assistant", "ok"),
+            self.create_message("user", "continue"),
+        ]
+
+        compressed = await compressor(messages)
+
+        assert len(provider.text_chat.await_args_list) == 2
+        first_contexts = provider.text_chat.await_args_list[0].kwargs["contexts"]
+        retry_contexts = provider.text_chat.await_args_list[1].kwargs["contexts"]
+        assert "image_url" in str(first_contexts)
+        assert "[Image]" in str(retry_contexts)
+        assert "image_url" not in str(retry_contexts)
+        assert compressed is not messages

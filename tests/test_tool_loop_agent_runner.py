@@ -249,6 +249,17 @@ class MockFailingStreamProvider(MockProvider):
         raise RuntimeError("stream interrupted")
 
 
+class MockEmptyOutputAfterStreamProvider(MockProvider):
+    async def text_chat_stream(self, **kwargs):
+        self.call_count += 1
+        yield LLMResponse(
+            role="assistant",
+            completion_text="partial ",
+            is_chunk=True,
+        )
+        raise EmptyModelOutputError("stream ended without a final response")
+
+
 class MockToolCallProvider(MockProvider):
     def __init__(self, tool_name: str, tool_args: dict[str, str] | None = None):
         super().__init__()
@@ -1341,6 +1352,33 @@ async def test_stream_failure_after_output_does_not_switch_to_fallback(
         async for _ in runner.step_until_done(1):
             pass
 
+    assert fallback_provider.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_empty_output_after_streaming_does_not_retry_or_switch_provider(
+    runner, provider_request, mock_tool_executor, mock_hooks, monkeypatch
+):
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MIN_S", 0)
+    monkeypatch.setattr(runner, "EMPTY_OUTPUT_RETRY_WAIT_MAX_S", 0)
+    primary_provider = MockEmptyOutputAfterStreamProvider()
+    fallback_provider = MockProvider()
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=True,
+        fallback_providers=[fallback_provider],
+    )
+
+    with pytest.raises(EmptyModelOutputError, match="without a final response"):
+        async for _ in runner.step_until_done(1):
+            pass
+
+    assert primary_provider.call_count == 1
     assert fallback_provider.call_count == 0
 
 

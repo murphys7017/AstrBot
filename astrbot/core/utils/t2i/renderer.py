@@ -59,7 +59,7 @@ class HtmlRenderer:
                 )
             except asyncio.CancelledError:
                 raise
-            except BaseException as e:
+            except Exception as e:
                 logger.error(
                     f"Failed to render image via AstrBot API: {e}. Falling back to local rendering.",
                 )

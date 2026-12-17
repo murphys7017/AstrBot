@@ -190,13 +190,13 @@ async def test_list_documents_passes_search_and_returns_total():
 
 
 @pytest.mark.asyncio
-async def test_dashboard_retrieval_forwards_global_dense_weight():
+async def test_dashboard_retrieval_forwards_global_fusion_settings():
     app = FastAPIAppAdapter(FastAPI())
     kb_manager = MagicMock()
     kb_manager.retrieve = AsyncMock(return_value={})
     service = KnowledgeBaseService.__new__(KnowledgeBaseService)
     service.core_lifecycle = SimpleNamespace(
-        astrbot_config={"kb_dense_weight": 0.35},
+        astrbot_config={"kb_dense_weight": 0.35, "kb_fusion_top_k": 12},
         kb_manager=kb_manager,
     )
 
@@ -211,6 +211,7 @@ async def test_dashboard_retrieval_forwards_global_dense_weight():
     kb_manager.retrieve.assert_awaited_once_with(
         query="keyword",
         kb_names=["Docs"],
+        top_k_fusion=12,
         top_m_final=5,
         dense_weight=0.35,
     )
