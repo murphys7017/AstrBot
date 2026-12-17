@@ -33,6 +33,8 @@ def get_local_permission_defaults(system: str | None = None) -> dict:
             "filesystem_scope": "host" if is_windows else "workspace",
         },
     }
+
+
 DB_PATH = os.path.join(get_astrbot_data_path(), "data_v4.db")
 PERSONAL_WECHAT_CONFIG_METADATA = {
     "weixin_oc_base_url": {
@@ -393,6 +395,7 @@ DEFAULT_CONFIG = {
     "plugin_set": ["*"],  # "*" 表示使用所有可用的插件, 空列表表示不使用任何插件
     "kb_names": [],  # 默认知识库名称列表
     "kb_fusion_top_k": 20,  # 知识库检索融合阶段返回结果数量
+    "kb_dense_weight": 0.9,  # 稠密权重, 稀疏权重为 1 - 该值
     "kb_final_top_k": 5,  # 知识库检索最终返回结果数量
     "kb_agentic_mode": False,
     "disable_builtin_commands": False,
@@ -3298,6 +3301,7 @@ CONFIG_METADATA_2 = {
             },
             "kb_names": {"type": "list", "items": {"type": "string"}},
             "kb_fusion_top_k": {"type": "int", "default": 20},
+            "kb_dense_weight": {"type": "float", "default": 0.9},
             "kb_final_top_k": {"type": "int", "default": 5},
             "kb_agentic_mode": {"type": "bool"},
         },
@@ -3559,6 +3563,12 @@ CONFIG_METADATA_3 = {
                         "description": "融合检索结果数",
                         "type": "int",
                         "hint": "多个知识库检索结果融合后的返回结果数量",
+                    },
+                    "kb_dense_weight": {
+                        "description": "稠密检索权重",
+                        "type": "float",
+                        "slider": {"min": 0, "max": 1, "step": 0.05},
+                        "hint": "稠密与稀疏检索结果的融合权重，取值 0~1，默认 0.9。",
                     },
                     "kb_final_top_k": {
                         "description": "最终返回结果数",
@@ -4739,8 +4749,16 @@ CONFIG_METADATA_3 = {
                     "interaction_middleware.expression_output_mode": {
                         "description": "表达输出约束模式",
                         "type": "string",
-                        "options": ["prompt_only", "provider_native_json", "provider_native_json_schema"],
-                        "labels": ["Prompt-only", "Provider 原生 JSON", "Provider 原生 JSON Schema"],
+                        "options": [
+                            "prompt_only",
+                            "provider_native_json",
+                            "provider_native_json_schema",
+                        ],
+                        "labels": [
+                            "Prompt-only",
+                            "Provider 原生 JSON",
+                            "Provider 原生 JSON Schema",
+                        ],
                         "hint": "原生模式仅适用于支持对应 Provider 参数的 JSON 输出；XML/Markdown 使用 Prompt-only。",
                     },
                     "interaction_middleware.persona_segment_stream_enabled": {

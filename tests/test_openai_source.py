@@ -122,9 +122,7 @@ async def test_deepseek_query_forwards_conversation_header():
         conversation_id="conversation-1",
     )
 
-    assert captured["extra_headers"] == {
-        "x-astrbot-conversation-id": "conversation-1"
-    }
+    assert captured["extra_headers"] == {"x-astrbot-conversation-id": "conversation-1"}
 
 
 @pytest.mark.asyncio
@@ -1102,9 +1100,10 @@ async def test_file_uri_to_path_preserves_windows_drive_letter():
 async def test_file_uri_to_path_accepts_legacy_windows_backslashes():
     provider = _make_provider()
     try:
-        assert provider._file_uri_to_path(
-            r"file:///C:\tmp\quoted-image.png"
-        ) == "C:/tmp/quoted-image.png"
+        assert (
+            provider._file_uri_to_path(r"file:///C:\tmp\quoted-image.png")
+            == "C:/tmp/quoted-image.png"
+        )
     finally:
         await provider.terminate()
 
@@ -1240,6 +1239,7 @@ async def test_materialize_context_image_parts_returns_new_messages(monkeypatch)
 async def test_materialize_context_drops_unreadable_image_parts(monkeypatch):
     provider = _make_provider()
     try:
+
         async def fail_to_resolve(*args, **kwargs):
             return None
 
@@ -1287,7 +1287,9 @@ async def test_encode_image_bs64_missing_file_raises(monkeypatch, tmp_path):
             lambda: str(temp_root),
         )
         missing_path = temp_root / "missing-image.png"
-        with pytest.raises(ImageMaterializationError, match="could not resolve image file"):
+        with pytest.raises(
+            ImageMaterializationError, match="could not resolve image file"
+        ):
             await provider.encode_image_bs64(str(missing_path))
     finally:
         await provider.terminate()
@@ -1494,6 +1496,27 @@ async def test_apply_provider_specific_request_overrides_disables_ollama_thinkin
         assert "reasoning" not in extra_body
         assert "think" not in extra_body
         assert extra_body["temperature"] == 0.2
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_nested_custom_extra_body_is_unwrapped_without_overwriting_siblings():
+    provider = _make_provider({})
+    try:
+        extra_body = {
+            "extra_body": {"google": {"cached_content": "cache-1"}, "temperature": 0.1},
+            "temperature": 0.4,
+            "vendor_flag": True,
+        }
+
+        provider._apply_provider_specific_request_overrides({}, extra_body)
+
+        assert extra_body == {
+            "google": {"cached_content": "cache-1"},
+            "temperature": 0.4,
+            "vendor_flag": True,
+        }
     finally:
         await provider.terminate()
 
@@ -1714,7 +1737,12 @@ async def test_parse_openai_completion_raises_empty_model_output_error():
     ("content", "reasoning_field", "answer", "reasoning"),
     [
         ("<thinking>step 1</thinking>Answer", None, "Answer", "step 1"),
-        ("<think>One</think><thinking>Two</thinking>Answer", None, "Answer", "One\nTwo"),
+        (
+            "<think>One</think><thinking>Two</thinking>Answer",
+            None,
+            "Answer",
+            "One\nTwo",
+        ),
         ("Answer</thinking>", None, "Answer", None),
         ("<thinking>Inline</thinking>Answer", "Structured", "Answer", "Structured"),
     ],

@@ -230,6 +230,7 @@ class FaissVecDB(BaseVecDB):
         fetched_docs = await self.document_storage.get_documents(
             metadata_filters=metadata_filters or {},
             ids=indices[0],
+            limit=None,
         )
         if not fetched_docs:
             return []

@@ -116,6 +116,30 @@ class TestContextManager:
             "LLM context compression returned an empty summary."
         )
 
+    @pytest.mark.asyncio
+    async def test_compression_failure_drops_old_rounds_and_keeps_latest(self):
+        class FailingCompressor:
+            def should_compress(self, messages, current_tokens, max_tokens):
+                return current_tokens > max_tokens
+
+            async def __call__(self, messages):
+                messages.pop()
+                raise RuntimeError("compression unavailable")
+
+        messages = [
+            Message(role=role, content=f"{role} message {index} " * 12)
+            for index in range(6)
+            for role in ("user", "assistant")
+        ]
+        manager = ContextManager(
+            ContextConfig(max_context_tokens=20, custom_compressor=FailingCompressor())
+        )
+
+        result = await manager.process(messages)
+
+        assert result[-2:] == messages[-2:]
+        assert len(result) < len(messages)
+
     # ==================== Empty and Edge Cases ====================
 
     @pytest.mark.asyncio

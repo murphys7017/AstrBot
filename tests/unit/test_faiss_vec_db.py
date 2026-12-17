@@ -66,6 +66,49 @@ async def test_insert_batch_raises_friendly_error_for_embedding_count_mismatch()
     vec_db.embedding_storage.insert_batch.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_retrieve_keeps_ranked_candidates_beyond_storage_default_limit() -> None:
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.embedding_provider = AsyncMock()
+    vec_db.embedding_provider.get_embedding.return_value = [0.1]
+    vec_db.embedding_storage = AsyncMock()
+
+    ranked_ids = [101] + list(range(1, 101))
+    vec_db.embedding_storage.search.return_value = (
+        np.zeros((1, len(ranked_ids))),
+        np.array([ranked_ids]),
+    )
+
+    async def get_documents(
+        metadata_filters: dict,
+        ids: list[int] | None = None,
+        offset: int | None = 0,
+        limit: int | None = 100,
+    ) -> list[dict]:
+        docs = [
+            {"id": doc_id, "text": f"doc-{doc_id}"}
+            for doc_id in sorted(ids if ids is not None else [])
+            if doc_id != -1
+        ]
+        return docs if limit is None else docs[:limit]
+
+    vec_db.document_storage = AsyncMock()
+    vec_db.document_storage.get_documents.side_effect = get_documents
+
+    results = await FaissVecDB.retrieve(
+        vec_db,
+        "query",
+        k=1,
+        fetch_k=len(ranked_ids),
+        metadata_filters={"manual": "sports"},
+    )
+
+    assert results[0].data["id"] == 101
+    call_kwargs = vec_db.document_storage.get_documents.await_args.kwargs
+    assert call_kwargs["limit"] is None
+    assert list(call_kwargs["ids"]) == ranked_ids
+
+
 def test_embedding_storage_rejects_zero_dimension_for_a_fresh_index(tmp_path) -> None:
     with pytest.raises(ValueError, match="无效的嵌入向量维度"):
         EmbeddingStorage(0, str(tmp_path / "index.faiss"))

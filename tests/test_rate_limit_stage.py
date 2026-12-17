@@ -1,6 +1,4 @@
 import asyncio
-from datetime import datetime as real_datetime
-from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -75,14 +73,6 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
     virtual_seconds = 0.0
     sleep_durations: list[float] = []
     real_sleep = asyncio.sleep
-    base_time = real_datetime(2026, 1, 1)
-
-    class FakeDateTime(real_datetime):
-        """Subclass of datetime with a deterministic now()."""
-
-        @classmethod
-        def now(cls) -> real_datetime:
-            return base_time + timedelta(seconds=virtual_seconds)
 
     async def fake_sleep(duration: float) -> None:
         nonlocal virtual_seconds
@@ -91,7 +81,7 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
         await real_sleep(0)
         virtual_seconds = target_time
 
-    monkeypatch.setattr(rate_limit_stage, "datetime", FakeDateTime)
+    monkeypatch.setattr(rate_limit_stage, "monotonic", lambda: virtual_seconds)
     monkeypatch.setattr(rate_limit_stage.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(rate_limit_stage.logger, "info", lambda *args, **kwargs: None)
 
@@ -104,10 +94,35 @@ async def test_stalled_concurrent_events_use_current_time_after_lock(monkeypatch
 
     await asyncio.gather(*(limiter.process(FakeEvent()) for _ in range(5)))
 
-    expected_stall = timedelta(seconds=60).total_seconds() + 0.3
+    expected_stall = 60.3
     assert sleep_durations == pytest.approx([expected_stall, expected_stall])
     timestamps = list(limiter.event_timestamps[FakeEvent.unified_msg_origin])
     assert timestamps == sorted(timestamps)
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_reclaims_inactive_session_state(monkeypatch):
+    virtual_seconds = 0.0
+    monkeypatch.setattr(rate_limit_stage, "monotonic", lambda: virtual_seconds)
+
+    limiter = rate_limit_stage.RateLimitStage()
+    await limiter.initialize(
+        SimpleNamespace(
+            astrbot_config=_rate_config(count=2, seconds=10, strategy="discard")
+        )
+    )
+    old_event = FakeEvent()
+    old_event.unified_msg_origin = "platform:GroupMessage:old"
+    await limiter.process(old_event)
+    assert old_event.unified_msg_origin in limiter.event_timestamps
+
+    virtual_seconds = 20.0
+    current_event = FakeEvent()
+    current_event.unified_msg_origin = "platform:GroupMessage:current"
+    await limiter.process(current_event)
+
+    assert old_event.unified_msg_origin not in limiter.event_timestamps
+    assert old_event.unified_msg_origin not in limiter.locks
 
 
 @pytest.mark.asyncio

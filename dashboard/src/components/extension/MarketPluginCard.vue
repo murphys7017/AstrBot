@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { useModuleI18n } from "@/i18n/composables";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
 import { usePluginI18n } from "@/utils/pluginI18n";
@@ -23,6 +23,14 @@ const props = defineProps({
 });
 
 const emit = defineEmits(["install", "open"]);
+const logoLoadFailed = ref(false);
+
+watch(
+  () => props.plugin?.logo,
+  () => {
+    logoLoadFailed.value = false;
+  },
+);
 
 const normalizePlatformList = (platforms) => {
   if (!Array.isArray(platforms)) return [];
@@ -45,6 +53,14 @@ const handleOpen = () => {
   emit("open", props.plugin);
 };
 
+const handleCardKeydown = (event) => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    handleOpen();
+  }
+};
+
 </script>
 
 <template>
@@ -53,7 +69,11 @@ const handleOpen = () => {
     variant="outlined"
     elevation="0"
     :ripple="false"
+    role="button"
+    tabindex="0"
+    :aria-label="plugin.display_name || plugin.name"
     @click="handleOpen"
+    @keydown="handleCardKeydown"
   >
 
     <v-card-text
@@ -61,9 +81,10 @@ const handleOpen = () => {
     >
       <div class="plugin-cover">
         <img
-          :src="plugin?.logo || defaultPluginIcon"
+          :src="logoLoadFailed ? defaultPluginIcon : plugin?.logo || defaultPluginIcon"
           :alt="plugin.name"
           class="plugin-cover__image"
+          @error="logoLoadFailed = true"
         />
       </div>
 

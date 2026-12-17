@@ -454,9 +454,7 @@ class AstrBotCoreLifecycle:
 
         # 初始化插件管理器
         self.plugin_manager = PluginManager(self.star_context, self.astrbot_config)
-        self.plugin_manager.bind_plugin_execution_runtime(
-            self.plugin_execution_runtime
-        )
+        self.plugin_manager.bind_plugin_execution_runtime(self.plugin_execution_runtime)
 
         # 扫描、注册插件、实例化插件类
         await self.plugin_manager.reload()
@@ -618,6 +616,7 @@ class AstrBotCoreLifecycle:
                 logger.info(
                     f"hook(on_astrbot_loaded) -> {plugin.name if plugin is not None else owner_module_path} - {handler.handler_name}",
                 )
+
                 def on_draining(_exc) -> None:
                     logger.warning(
                         "DIAG plugin.hook_skipped: event=%s handler=%s "
@@ -707,6 +706,8 @@ class AstrBotCoreLifecycle:
                         logger.warning(
                             f"插件 {plugin.name} 未被正常终止 {e!s}, 可能会导致资源泄露等问题。",
                         )
+
+            await shutdown_step("html_renderer", html_renderer.close)
 
             provider_manager = getattr(self, "provider_manager", None)
             if provider_manager is not None:

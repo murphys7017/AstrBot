@@ -95,13 +95,14 @@ class ProviderOpenAIOfficial(Provider):
     def supports_output_contract_strategy(self, strategy: str) -> bool:
         if strategy in {"prompt_only", "protocol_tool_call"}:
             return True
-        return strategy == "protocol_native_json" and self.supports_output_format_test_mode(
-            "json", "provider_native_json_schema"
+        return (
+            strategy == "protocol_native_json"
+            and self.supports_output_format_test_mode(
+                "json", "provider_native_json_schema"
+            )
         )
 
-    def supports_output_format_test_mode(
-        self, output_format: str, mode: str
-    ) -> bool:
+    def supports_output_format_test_mode(self, output_format: str, mode: str) -> bool:
         provider_type = self.provider_config.get("type")
         if output_format not in {"json", "xml", "markdown"}:
             return False
@@ -161,7 +162,10 @@ class ProviderOpenAIOfficial(Provider):
         tool_choice: Literal["auto", "required"],
     ) -> tuple[ToolSet | None, Literal["auto", "required"]]:
         return resolve_output_contract_binding(
-            output_contract, compiled_output_contract, func_tool, tool_choice,
+            output_contract,
+            compiled_output_contract,
+            func_tool,
+            tool_choice,
         )
 
     @classmethod
@@ -473,9 +477,7 @@ class ProviderOpenAIOfficial(Provider):
             "检测到图片请求失败（%s），已移除图片并重试（保留文本内容）。",
             reason,
         )
-        state.context_query = await self._remove_image_from_context(
-            state.context_query
-        )
+        state.context_query = await self._remove_image_from_context(state.context_query)
         state.payloads["messages"] = state.context_query
         state.image_fallback_used = True
 
@@ -538,11 +540,35 @@ class ProviderOpenAIOfficial(Provider):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
+        unwrapped = False
+        for _ in range(4):
+            nested = extra_body.get("extra_body")
+            if not isinstance(nested, dict):
+                break
+            extra_body.pop("extra_body")
+            for key, value in nested.items():
+                if key == "extra_body" and isinstance(value, dict):
+                    extra_body[key] = value
+                else:
+                    extra_body.setdefault(key, value)
+            unwrapped = True
+
+        if unwrapped and not getattr(self, "_warned_nested_extra_body", False):
+            self._warned_nested_extra_body = True
+            provider_id = self.provider_config.get("id") or self.model_name
+            logger.warning(
+                "Detected nested 'extra_body' in custom_extra_body for provider %s; "
+                "unwrapping it into top-level request parameters.",
+                provider_id,
+            )
+
     def _apply_provider_specific_request_overrides(
         self,
         payloads: dict[str, Any],
         extra_body: dict[str, Any],
     ) -> None:
+        self._unwrap_nested_extra_body(extra_body)
         provider = self.provider_config.get("provider")
         model = str(payloads.get("model", "")).lower()
 
@@ -734,18 +760,32 @@ class ProviderOpenAIOfficial(Provider):
         usage = getattr(completion, "usage", None)
 
         def read(source: object, key: str) -> int | None:
-            value = source.get(key) if isinstance(source, dict) else getattr(source, key, None)
-            return value if isinstance(value, int) and not isinstance(value, bool) else None
+            value = (
+                source.get(key)
+                if isinstance(source, dict)
+                else getattr(source, key, None)
+            )
+            return (
+                value
+                if isinstance(value, int) and not isinstance(value, bool)
+                else None
+            )
 
         prompt_tokens = read(usage, "prompt_tokens")
-        details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else getattr(
-            usage, "prompt_tokens_details", None
+        details = (
+            usage.get("prompt_tokens_details")
+            if isinstance(usage, dict)
+            else getattr(usage, "prompt_tokens_details", None)
         )
         cached_tokens = read(details, "cached_tokens")
         if cached_tokens is None:
             cached_tokens = read(usage, "prompt_cache_hit_tokens")
         miss_tokens = read(usage, "prompt_cache_miss_tokens")
-        if miss_tokens is None and prompt_tokens is not None and cached_tokens is not None:
+        if (
+            miss_tokens is None
+            and prompt_tokens is not None
+            and cached_tokens is not None
+        ):
             miss_tokens = max(0, prompt_tokens - cached_tokens)
         hit_rate = (
             f"{cached_tokens / prompt_tokens * 100:.1f}%"
@@ -921,7 +961,9 @@ class ProviderOpenAIOfficial(Provider):
                 llm_response.completion_text = streamed_text
             yield llm_response
         except EmptyModelOutputError:
-            logger.error("get_final_completion failed: error_type=EmptyModelOutputError")
+            logger.error(
+                "get_final_completion failed: error_type=EmptyModelOutputError"
+            )
             raise
         except Exception as e:
             logger.error("get_final_completion failed: error_type=%s", type(e).__name__)
@@ -1210,9 +1252,7 @@ class ProviderOpenAIOfficial(Provider):
         llm_response.id = completion.id
 
         llm_response.usage = (
-            self._extract_usage(completion.usage)
-            if completion.usage
-            else TokenUsage()
+            self._extract_usage(completion.usage) if completion.usage else TokenUsage()
         )
 
         return llm_response
@@ -1266,18 +1306,31 @@ class ProviderOpenAIOfficial(Provider):
         payloads = {"messages": context_query, "model": model}
         # Forward request-local generation options. Context assembly must not
         # silently discard analyzer temperature/thinking controls.
-        protected = {"messages", "model", "tools", "tool_choice", "stream",
-                     "extra_headers", "extra_body"}
+        protected = {
+            "messages",
+            "model",
+            "tools",
+            "tool_choice",
+            "stream",
+            "extra_headers",
+            "extra_body",
+        }
         native_options = {"think", "options", "keep_alive", "num_predict"}
         for key, value in kwargs.items():
-            if key not in protected and (key in self.default_params or key in native_options):
+            if key not in protected and (
+                key in self.default_params or key in native_options
+            ):
                 payloads[key] = value
         extra_body = kwargs.get("extra_body")
         if isinstance(extra_body, dict):
-            payloads.update({
-                key: value for key, value in extra_body.items()
-                if key not in protected and key not in self._PROVIDER_ONLY_REQUEST_KEYS
-            })
+            payloads.update(
+                {
+                    key: value
+                    for key, value in extra_body.items()
+                    if key not in protected
+                    and key not in self._PROVIDER_ONLY_REQUEST_KEYS
+                }
+            )
         self._drop_provider_only_request_keys(payloads)
         self._finally_convert_payload(payloads)
 
@@ -1496,13 +1549,10 @@ class ProviderOpenAIOfficial(Provider):
     ) -> LLMResponse:
         test_mode = _output_format_test_mode or _json_output_test_mode
         output_mode = _structured_output_mode or test_mode
-        if (
-            output_mode is not None
-            and not self.supports_json_output_test_mode(output_mode)
+        if output_mode is not None and not self.supports_json_output_test_mode(
+            output_mode
         ):
-            raise ValueError(
-                f"unsupported_json_output_mode:{output_mode}"
-            )
+            raise ValueError(f"unsupported_json_output_mode:{output_mode}")
         conversation_id = kwargs.pop("conversation_id", None)
         payloads, context_query = await self._prepare_chat_payload(
             prompt,
@@ -1524,7 +1574,9 @@ class ProviderOpenAIOfficial(Provider):
             payloads["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
-                    "name": "persona_expression" if _structured_output_mode else "provider_output_test",
+                    "name": "persona_expression"
+                    if _structured_output_mode
+                    else "provider_output_test",
                     "strict": True,
                     "schema": output_schema,
                 },
@@ -1548,9 +1600,7 @@ class ProviderOpenAIOfficial(Provider):
             func_tool,
             tool_use_required=payloads.get("tool_choice") == "required",
         )
-        max_attempts = (
-            1 if test_mode is not None else self._MAX_RECOVERY_ATTEMPTS
-        )
+        max_attempts = 1 if test_mode is not None else self._MAX_RECOVERY_ATTEMPTS
         for attempt in range(1, max_attempts + 1):
             try:
                 self.client.api_key = state.chosen_key

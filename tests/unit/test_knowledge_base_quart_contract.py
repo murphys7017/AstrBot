@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from astrbot.core.provider.provider import EmbeddingProvider
 from astrbot.dashboard.asgi_runtime import FastAPIAppAdapter
 from astrbot.dashboard.routes.knowledge_base import KnowledgeBaseRoute
+from astrbot.dashboard.services.knowledge_base_service import KnowledgeBaseService
 
 
 class FakeEmbeddingProvider(EmbeddingProvider):
@@ -186,3 +187,30 @@ async def test_list_documents_passes_search_and_returns_total():
         search="guide",
     )
     kb_helper.count_documents.assert_awaited_once_with(search="guide")
+
+
+@pytest.mark.asyncio
+async def test_dashboard_retrieval_forwards_global_dense_weight():
+    app = FastAPIAppAdapter(FastAPI())
+    kb_manager = MagicMock()
+    kb_manager.retrieve = AsyncMock(return_value={})
+    service = KnowledgeBaseService.__new__(KnowledgeBaseService)
+    service.core_lifecycle = SimpleNamespace(
+        astrbot_config={"kb_dense_weight": 0.35},
+        kb_manager=kb_manager,
+    )
+
+    async with app.test_request_context(
+        "/api/kb/retrieve",
+        method="POST",
+        json={"query": "keyword", "kb_names": ["Docs"]},
+    ):
+        result = await service.retrieve()
+
+    assert result["status"] == "ok"
+    kb_manager.retrieve.assert_awaited_once_with(
+        query="keyword",
+        kb_names=["Docs"],
+        top_m_final=5,
+        dense_weight=0.35,
+    )

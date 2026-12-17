@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import inspect
 import sys
 import time
 import traceback
@@ -193,6 +194,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         event = getattr(self.run_context.context, "event", None)
         return extract_persona_custom_error_message_from_event(event)
 
+    @staticmethod
+    def _assistant_history_text(llm_resp: LLMResponse) -> str:
+        if llm_resp.result_chain:
+            return llm_resp.result_chain.get_plain_text(with_other_comps_mark=True)
+        return llm_resp.completion_text or ""
+
     async def _complete_with_assistant_response(self, llm_resp: LLMResponse) -> None:
         """Finalize the current step as a plain assistant response with no tool calls."""
         parts = []
@@ -203,8 +210,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     encrypted=llm_resp.reasoning_signature,
                 )
             )
-        if llm_resp.completion_text:
-            parts.append(TextPart(text=llm_resp.completion_text))
+        history_text = self._assistant_history_text(llm_resp)
+        if history_text:
+            parts.append(TextPart(text=history_text))
         if len(parts) == 0:
             logger.warning("LLM returned empty assistant message with no tool calls.")
         self.run_context.messages.append(Message(role="assistant", content=parts))
@@ -288,9 +296,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             tool_result_overflow_dir if self.read_tool is not None else None
         )
         configured_terminal_names = {
-            str(name).strip()
-            for name in terminal_tool_names or ()
-            if str(name).strip()
+            str(name).strip() for name in terminal_tool_names or () if str(name).strip()
         }
         if request.terminal_tools is not None:
             configured_terminal_names.update(request.terminal_tools.names())
@@ -372,7 +378,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         )
         bound_index = 0
         for raw_index, raw_message in enumerate(raw_contexts):
-            if isinstance(raw_message, dict) and raw_message.get("role") == "_checkpoint":
+            if (
+                isinstance(raw_message, dict)
+                and raw_message.get("role") == "_checkpoint"
+            ):
                 continue
             if bound_index < len(messages) and raw_index in transient_indices:
                 messages[bound_index]._prompt_transient = True
@@ -671,13 +680,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             base_messages.append(base_message)
 
         if system_extension_active:
-            transient_messages.append(
-                Message(role="user", content=system_extension)
-            )
+            transient_messages.append(Message(role="user", content=system_extension))
         if transient_parts:
-            transient_messages.append(
-                Message(role="user", content=transient_parts)
-            )
+            transient_messages.append(Message(role="user", content=transient_parts))
         if not transient_messages:
             return
 
@@ -846,11 +851,46 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         candidates = [self.provider, *self.fallback_providers]
         total_candidates = len(candidates)
         last_exception: Exception | None = None
-        last_err_response: LLMResponse | None = None
+        primary_failure: LLMResponse | Exception | None = None
+        skipped_fallbacks: list[tuple[str, int, int]] = []
 
         for idx, candidate in enumerate(candidates):
             candidate_id = candidate.provider_config.get("id", "<unknown>")
             is_last_candidate = idx == total_candidates - 1
+            if idx > 0:
+                raw_limit = candidate.provider_config.get("max_context_tokens", 0)
+                candidate_limit = (
+                    raw_limit
+                    if isinstance(raw_limit, int)
+                    and not isinstance(raw_limit, bool)
+                    and raw_limit > 0
+                    else 0
+                )
+                if candidate_limit:
+                    try:
+                        context_tokens = (
+                            self.context_manager.token_counter.count_tokens(
+                                self.run_context.messages
+                            )
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Could not estimate context size for fallback provider %s; trying it anyway.",
+                            candidate_id,
+                            exc_info=True,
+                        )
+                        context_tokens = 0
+                    if context_tokens > candidate_limit:
+                        skipped_fallbacks.append(
+                            (str(candidate_id), context_tokens, candidate_limit)
+                        )
+                        logger.warning(
+                            "Skipping fallback provider %s: context (~%d tokens) exceeds its window (%d).",
+                            candidate_id,
+                            context_tokens,
+                            candidate_limit,
+                        )
+                        continue
             if idx > 0:
                 logger.warning(
                     "Switched from %s to fallback chat provider: %s",
@@ -884,12 +924,12 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                     yield resp
                                     continue
 
-                                if (
-                                    resp.role == "err"
-                                    and not has_stream_output
-                                    and (not is_last_candidate)
-                                ):
-                                    last_err_response = resp
+                                if resp.role == "err" and not has_stream_output:
+                                    if idx == 0 and primary_failure is None:
+                                        primary_failure = resp
+                                    if is_last_candidate and primary_failure is None:
+                                        yield resp
+                                        return
                                     logger.warning(
                                         "Chat Model %s returns error response, trying fallback to next provider.",
                                         candidate_id,
@@ -923,7 +963,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     raise TurnDeadlineExceeded("provider_request") from exc
                 if candidate_has_stream_output:
                     raise
-                last_exception = exc
+                if last_exception is None:
+                    last_exception = exc
+                if idx == 0 and primary_failure is None:
+                    primary_failure = exc
             except Exception as exc:  # noqa: BLE001
                 if candidate_has_stream_output:
                     logger.warning(
@@ -933,7 +976,10 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         exc_info=True,
                     )
                     raise
-                last_exception = exc
+                if last_exception is None:
+                    last_exception = exc
+                if idx == 0 and primary_failure is None:
+                    primary_failure = exc
                 logger.warning(
                     "Chat Model %s request error: %s",
                     candidate_id,
@@ -942,15 +988,56 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
                 continue
 
-        if last_err_response:
-            yield last_err_response
+        if isinstance(primary_failure, LLMResponse):
+            if skipped_fallbacks:
+                _, context_tokens, candidate_limit = skipped_fallbacks[0]
+                primary_failure = copy.copy(primary_failure)
+                primary_failure.completion_text = (
+                    f"{primary_failure.completion_text}; fallback skipped because "
+                    f"context (~{context_tokens} tokens) exceeds its window "
+                    f"({candidate_limit})"
+                )
+            yield primary_failure
             return
-        if last_exception:
+        if isinstance(primary_failure, Exception):
+            skipped_note = ""
+            if skipped_fallbacks:
+                _, context_tokens, candidate_limit = skipped_fallbacks[0]
+                skipped_note = (
+                    f"; fallback skipped because context (~{context_tokens} tokens) "
+                    f"exceeds its window ({candidate_limit})"
+                )
             yield LLMResponse(
                 role="err",
                 completion_text=(
                     "All chat models failed: "
-                    f"{type(last_exception).__name__}: {last_exception}"
+                    f"{type(primary_failure).__name__}: {primary_failure}{skipped_note}"
+                ),
+            )
+            return
+        if last_exception:
+            skipped_note = ""
+            if skipped_fallbacks:
+                _, context_tokens, candidate_limit = skipped_fallbacks[0]
+                skipped_note = (
+                    f"; fallback skipped because context (~{context_tokens} tokens) "
+                    f"exceeds its window ({candidate_limit})"
+                )
+            yield LLMResponse(
+                role="err",
+                completion_text=(
+                    "All chat models failed: "
+                    f"{type(last_exception).__name__}: {last_exception}{skipped_note}"
+                ),
+            )
+            return
+        if skipped_fallbacks:
+            candidate_id, context_tokens, candidate_limit = skipped_fallbacks[0]
+            yield LLMResponse(
+                role="err",
+                completion_text=(
+                    f"Fallback provider {candidate_id} was skipped because context "
+                    f"(~{context_tokens} tokens) exceeds its window ({candidate_limit})."
                 ),
             )
             return
@@ -1105,7 +1192,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         llm_resp.tools_call_name = []
         llm_resp.tools_call_args = []
         llm_resp.tools_call_ids = []
-        llm_resp.completion_text = "工具调用协议返回不完整，未执行任何工具。请重新尝试。"
+        llm_resp.completion_text = (
+            "工具调用协议返回不完整，未执行任何工具。请重新尝试。"
+        )
 
     @override
     async def step(self):
@@ -1179,7 +1268,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         AgentResponse(
                             type="streaming_delta",
                             data=AgentResponseData(
-                                chain=MessageChain().message(llm_response.completion_text),
+                                chain=MessageChain().message(
+                                    llm_response.completion_text
+                                ),
                             ),
                         )
                     )
@@ -1453,7 +1544,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             # append a user message with images so LLM can see them
             if cached_images:
                 modalities = self.provider.provider_config.get("modalities", [])
-                supports_image = not isinstance(modalities, list) or "image" in modalities
+                supports_image = (
+                    not isinstance(modalities, list) or "image" in modalities
+                )
                 if supports_image:
                     # Build user message with images for LLM to review
                     image_parts = []
@@ -1576,11 +1669,17 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         tool_call_batch_size = call_count
 
         # 执行函数调用
-        for tool_call_index, (func_tool_name, func_tool_args, func_tool_id) in enumerate(zip(
-            llm_response.tools_call_name,
-            llm_response.tools_call_args,
-            llm_response.tools_call_ids,
-        )):
+        for tool_call_index, (
+            func_tool_name,
+            func_tool_args,
+            func_tool_id,
+        ) in enumerate(
+            zip(
+                llm_response.tools_call_name,
+                llm_response.tools_call_args,
+                llm_response.tools_call_ids,
+            )
+        ):
             self.run_context.tool_call_batch_index = tool_call_index
             self.run_context.tool_call_batch_size = tool_call_batch_size
             tool_result_blocks_start = len(tool_call_result_blocks)
@@ -1624,9 +1723,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 if func_tool_args is None:
                     func_tool_args = {}
                 arg_keys = (
-                    sorted(func_tool_args)
-                    if isinstance(func_tool_args, dict)
-                    else []
+                    sorted(func_tool_args) if isinstance(func_tool_args, dict) else []
                 )
                 logger.debug(
                     "Tool call started: name=%s arg_count=%s arg_keys=%s",
@@ -1643,10 +1740,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     continue
 
-                valid_params = {}  # 参数过滤：只传递函数实际需要的参数
-
-                # 获取实际的 handler 函数
-                if func_tool.handler:
+                valid_params = {}
+                real_handler = func_tool.handler or getattr(
+                    getattr(func_tool, "_wrapped", None), "handler", None
+                )
+                if real_handler:
                     logger.debug(
                         "Tool schema selected: name=%s parameter_count=%s",
                         func_tool_name,
@@ -1656,7 +1754,27 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             else {}
                         ),
                     )
-                    if func_tool.parameters and func_tool.parameters.get("properties"):
+                    try:
+                        accepts_var_kwargs = any(
+                            param.kind is inspect.Parameter.VAR_KEYWORD
+                            for param in inspect.signature(
+                                real_handler
+                            ).parameters.values()
+                        )
+                    except (TypeError, ValueError):
+                        accepts_var_kwargs = False
+
+                    params_schema = (
+                        func_tool.parameters
+                        if isinstance(func_tool.parameters, dict)
+                        else {}
+                    )
+                    if (
+                        accepts_var_kwargs
+                        and params_schema.get("additionalProperties") is not False
+                    ):
+                        valid_params = func_tool_args
+                    elif params_schema.get("properties"):
                         expected_params = set(func_tool.parameters["properties"].keys())
 
                         valid_params = {
@@ -1665,7 +1783,6 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             if k in expected_params
                         }
 
-                    # 记录被忽略的参数
                     ignored_params = set(func_tool_args.keys()) - set(
                         valid_params.keys(),
                     )
@@ -1674,10 +1791,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             f"工具 {func_tool_name} 忽略非期望参数: {ignored_params}",
                         )
                 else:
-                    # 如果没有 handler（如 MCP 工具），使用所有参数
                     valid_params = func_tool_args
 
-                if func_tool.handler:
+                if real_handler:
                     validation_error = self._validate_local_tool_parameters(
                         func_tool,
                         valid_params,
@@ -2051,8 +2167,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     encrypted=llm_resp.reasoning_signature,
                 )
             )
-        if llm_resp.completion_text:
-            parts.append(TextPart(text=llm_resp.completion_text))
+        history_text = self._assistant_history_text(llm_resp)
+        if history_text:
+            parts.append(TextPart(text=history_text))
         if parts:
             self.run_context.messages.append(Message(role="assistant", content=parts))
 

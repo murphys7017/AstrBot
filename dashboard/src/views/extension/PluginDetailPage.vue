@@ -643,9 +643,11 @@ const updateHeaderStuckState = () => {
 };
 
 let detailScrollContainer = null;
+let readmeRequestId = 0;
 
 const fetchReadme = async () => {
   if (!props.plugin?.name) return;
+  const requestId = ++readmeRequestId;
 
   readmeLoading.value = true;
   readmeError.value = "";
@@ -677,7 +679,9 @@ const fetchReadme = async () => {
   try {
     const res = await axios.get("/api/plugin/readme", {
       params: { name: props.plugin.name },
+      timeout: 15000,
     });
+    if (requestId !== readmeRequestId) return;
 
     if (res.data.status !== "ok") {
       readmeError.value = res.data.message || tm("messages.operationFailed");
@@ -692,9 +696,13 @@ const fetchReadme = async () => {
 
     renderedReadme.value = renderMarkdown(content);
   } catch (err) {
-    readmeError.value = err?.message || String(err);
+    if (requestId === readmeRequestId) {
+      readmeError.value = err?.message || String(err);
+    }
   } finally {
-    readmeLoading.value = false;
+    if (requestId === readmeRequestId) {
+      readmeLoading.value = false;
+    }
   }
 };
 
@@ -731,6 +739,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  readmeRequestId += 1;
   detailScrollContainer?.removeEventListener("scroll", updateHeaderStuckState);
   detailScrollContainer = null;
 });
@@ -1013,6 +1022,16 @@ onBeforeUnmount(() => {
           </div>
           <v-alert v-else-if="readmeError" type="error" variant="tonal">
             {{ readmeError }}
+            <template #append>
+              <v-btn
+                size="small"
+                variant="text"
+                :loading="readmeLoading"
+                @click="fetchReadme"
+              >
+                {{ tm("detail.retryReadme") }}
+              </v-btn>
+            </template>
           </v-alert>
           <div v-else-if="readmeEmpty" class="text-medium-emphasis">
             {{ tm("detail.docsEmpty") }}

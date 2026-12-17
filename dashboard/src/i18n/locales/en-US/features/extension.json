@@ -136,6 +136,7 @@
     "capabilityConfig": "Capability Configuration",
     "docsTitle": "Documentation",
     "docsEmpty": "No documentation",
+    "retryReadme": "Retry",
     "changelogTitle": "Changelog",
     "changelogEmpty": "No changelog",
     "subCommandsCount": "{count} sub-commands",

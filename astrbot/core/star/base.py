@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from astrbot.core import html_renderer
 from astrbot.core.utils.command_parser import CommandParserMixin
-from astrbot.core.utils.plugin_kv_store import PluginKVStoreMixin
+from astrbot.core.utils.plugin_kv_store import PluginKVStoreMixin, PluginStorage
 
 from .star import StarMetadata, star_map, star_registry
 
@@ -26,6 +26,11 @@ class Star(CommandParserMixin, PluginKVStoreMixin):
 
     def __init__(self, context: Context, config: dict | None = None) -> None:
         self.context = context
+
+    @property
+    def storage(self) -> PluginStorage:
+        """Return persistent storage scoped to this plugin."""
+        return PluginStorage(getattr(self, "plugin_id", None))
 
     def _get_context_config(self) -> Any:
         get_config = getattr(self.context, "get_config", None)

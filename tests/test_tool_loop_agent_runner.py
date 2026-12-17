@@ -20,6 +20,8 @@ from astrbot.core.agent.runners.tool_loop_agent_runner import ToolLoopAgentRunne
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_tool_exec import FunctionToolExecutor
 from astrbot.core.exceptions import EmptyModelOutputError
+from astrbot.core.message.components import Image
+from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
 from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
@@ -466,10 +468,25 @@ def test_sanitize_malformed_tool_call_names():
     ]
 
 
+@pytest.mark.asyncio
+async def test_media_only_assistant_reply_is_preserved_in_history(monkeypatch):
+    runner = ToolLoopAgentRunner()
+    runner.run_context = SimpleNamespace(messages=[])
+    monkeypatch.setattr(runner, "_finish_run", AsyncMock())
+    response = LLMResponse(
+        role="assistant",
+        result_chain=MessageChain(
+            chain=[Image.fromURL("https://example.test/image.png")]
+        ),
+    )
+
+    await runner._complete_with_assistant_response(response)
+
+    assert runner.run_context.messages[0].content[0].text == "[Image]"
+
+
 def test_prompt_cache_cohort_log_uses_request_origin_and_cache_usage():
-    with patch(
-        "astrbot.core.provider.cache_diagnostics.logger.info"
-    ) as info:
+    with patch("astrbot.core.provider.cache_diagnostics.logger.info") as info:
         log_prompt_cache_cohort(
             MockProvider(),
             LLMResponse(
@@ -498,9 +515,7 @@ def test_prompt_cache_cohort_log_uses_request_origin_and_cache_usage():
 
 
 def test_prompt_cache_cohort_log_ignores_unusable_usage_without_failing_request():
-    with patch(
-        "astrbot.core.provider.cache_diagnostics.logger.info"
-    ) as info:
+    with patch("astrbot.core.provider.cache_diagnostics.logger.info") as info:
         log_prompt_cache_cohort(
             MockProvider(),
             LLMResponse(role="assistant", usage=MagicMock()),
@@ -1242,6 +1257,69 @@ async def test_fallback_provider_used_when_primary_raises(
 
 
 @pytest.mark.asyncio
+async def test_fallback_failures_report_the_primary_provider_error(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    class FailingFallbackProvider(MockFailingProvider):
+        async def text_chat(self, **kwargs) -> LLMResponse:
+            self.call_count += 1
+            raise RuntimeError("fallback provider failed")
+
+    primary_provider = MockFailingProvider()
+    fallback_provider = FailingFallbackProvider()
+    fallback_provider.provider_config["id"] = "fallback"
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fallback_provider],
+    )
+
+    async for _ in runner.step_until_done(1):
+        pass
+
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "err"
+    assert "primary provider failed" in final_resp.completion_text
+    assert "fallback provider failed" not in final_resp.completion_text
+
+
+@pytest.mark.asyncio
+async def test_fallback_is_skipped_when_context_exceeds_its_window(
+    runner, provider_request, mock_tool_executor, mock_hooks
+):
+    primary_provider = MockFailingProvider()
+    fallback_provider = MockProvider()
+    fallback_provider.provider_config["id"] = "small-window"
+    fallback_provider.provider_config["max_context_tokens"] = 1
+
+    await runner.reset(
+        provider=primary_provider,
+        request=provider_request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+        fallback_providers=[fallback_provider],
+    )
+
+    async for _ in runner.step_until_done(1):
+        pass
+
+    final_resp = runner.get_final_llm_resp()
+    assert final_resp is not None
+    assert final_resp.role == "err"
+    assert fallback_provider.call_count == 0
+    assert "primary provider failed" in final_resp.completion_text
+    assert "exceeds its window" in final_resp.completion_text
+
+
+@pytest.mark.asyncio
 async def test_stream_failure_after_output_does_not_switch_to_fallback(
     runner, provider_request, mock_tool_executor, mock_hooks
 ):
@@ -1806,15 +1884,11 @@ async def test_skills_like_requery_preserves_original_visible_reply():
     assert assistant_messages
     assistant_message = assistant_messages[-1]
     visible_reply = next(
-        part
-        for part in assistant_message.content
-        if part.type == "text"
+        part for part in assistant_message.content if part.type == "text"
     )
     assert visible_reply.text == "先告诉用户我会查一下"
     reasoning_message = next(
-        message
-        for message in assistant_message.content
-        if message.type == "think"
+        message for message in assistant_message.content if message.type == "think"
     )
     assert reasoning_message.think == "补全参数"
     assert reasoning_message.encrypted == "sig-actual"
@@ -2445,9 +2519,7 @@ async def test_follow_up_after_stop_not_merged_into_tool_result(
 
 
 @pytest.mark.asyncio
-async def test_tool_result_error_is_marked_for_the_next_model_turn(
-    runner, mock_hooks
-):
+async def test_tool_result_error_is_marked_for_the_next_model_turn(runner, mock_hooks):
     class ErrorExecutor:
         @classmethod
         def execute(cls, tool, run_context, **tool_args):

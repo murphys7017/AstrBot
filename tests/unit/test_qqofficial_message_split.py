@@ -1,3 +1,7 @@
+from types import SimpleNamespace
+
+import pytest
+
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import File, Image, Plain, Record, Video
 from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
@@ -45,8 +49,23 @@ def test_split_message_chain_by_media_limits_one_media_per_chunk():
     media_types = (Image, Record, Video, File)
 
     assert len(chunks) == 3
-    assert [sum(isinstance(component, media_types) for component in chunk.chain) for chunk in chunks] == [
+    assert [
+        sum(isinstance(component, media_types) for component in chunk.chain)
+        for chunk in chunks
+    ] == [
         1,
         1,
         1,
     ]
+
+
+@pytest.mark.asyncio
+async def test_post_send_rejects_unroutable_event_and_clears_buffer():
+    event = object.__new__(QQOfficialMessageEvent)
+    event.send_buffer = MessageChain([Plain("reply")])
+    event.message_obj = SimpleNamespace(raw_message=None)
+
+    with pytest.raises(ValueError, match="unsupported raw_message type"):
+        await event._post_send()
+
+    assert event.send_buffer is None

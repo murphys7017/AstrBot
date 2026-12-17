@@ -109,6 +109,10 @@
         "description": "Fusion Search Results Count",
         "hint": "Number of results returned after fusing search results from multiple knowledge bases"
       },
+      "kb_dense_weight": {
+        "description": "Dense Retrieval Weight",
+        "hint": "Weight used to combine dense and sparse retrieval scores, from 0 to 1. Defaults to 0.9."
+      },
       "kb_final_top_k": {
         "description": "Final Results Count",
         "hint": "Number of results retrieved from the knowledge base. Higher values may provide more relevant information but could also introduce noise. Adjust based on actual needs"

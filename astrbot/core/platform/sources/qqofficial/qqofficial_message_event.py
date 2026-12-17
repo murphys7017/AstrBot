@@ -183,6 +183,8 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             logger.error(f"发送流式消息时出错: {e}", exc_info=True)
             # 避免累计内容在异常后被整包重复发送：仅清理缓存，不做非流式整包兜底
             # 如需兜底，应该只发送未发送 delta（后续可继续优化）
+            raise
+        finally:
             self.send_buffer = None
 
         return None
@@ -236,35 +238,41 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         return chunks
 
     async def _post_send(self, stream: dict | None = None):
-        if not self.send_buffer:
+        buffer = self.send_buffer
+        if not buffer:
             return None
 
-        source = self.message_obj.raw_message
-        if not isinstance(
-            source,
-            botpy.message.Message
-            | botpy.message.GroupMessage
-            | botpy.message.DirectMessage
-            | botpy.message.C2CMessage,
-        ):
-            logger.warning(f"[QQOfficial] 不支持的消息源类型: {type(source)}")
-            return None
+        try:
+            source = self.message_obj.raw_message
+            if not isinstance(
+                source,
+                botpy.message.Message
+                | botpy.message.GroupMessage
+                | botpy.message.DirectMessage
+                | botpy.message.C2CMessage,
+            ):
+                raise ValueError(
+                    "[QQOfficial] Cannot send reply for unsupported raw_message type "
+                    f"{type(source).__name__}"
+                )
 
-        message_chains = self._split_message_chain_by_media(self.send_buffer)
-        ret = None
-        attempted = False
-        for message_chain in message_chains:
-            chunk_attempted, chunk_ret = await self._post_send_one(
-                message_chain,
-                stream=stream if len(message_chains) == 1 else None,
-            )
-            attempted = attempted or chunk_attempted
-            ret = chunk_ret
+            message_chains = self._split_message_chain_by_media(buffer)
+            ret = None
+            attempted = False
+            for message_chain in message_chains:
+                chunk_attempted, chunk_ret = await self._post_send_one(
+                    message_chain,
+                    stream=stream if len(message_chains) == 1 else None,
+                )
+                attempted = attempted or chunk_attempted
+                ret = chunk_ret
 
-        if attempted:
-            await super().send(self.send_buffer)
-        self.send_buffer = None
-        return ret
+            if attempted:
+                await super().send(buffer)
+            return ret
+        finally:
+            if self.send_buffer is buffer:
+                self.send_buffer = None
 
     async def _post_send_one(
         self,
@@ -283,8 +291,10 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             | botpy.message.DirectMessage
             | botpy.message.C2CMessage,
         ):
-            logger.warning(f"[QQOfficial] 不支持的消息源类型: {type(source)}")
-            return False, None
+            raise ValueError(
+                "[QQOfficial] Cannot send reply for unsupported raw_message type "
+                f"{type(source).__name__}"
+            )
 
         (
             plain_text,
@@ -309,10 +319,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
 
         # C2C 流式仅用于文本分片，富媒体时降级为普通发送，避免平台侧流式校验报错。
         if stream and (
-            image_base64
-            or record_file_path
-            or video_file_source
-            or file_source
+            image_base64 or record_file_path or video_file_source or file_source
         ):
             logger.debug("[QQOfficial] 检测到富媒体，降级为非流式发送。")
             stream = None
@@ -366,8 +373,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         match source:
             case botpy.message.GroupMessage():
                 if not source.group_openid:
-                    logger.error("[QQOfficial] GroupMessage 缺少 group_openid")
-                    return False, None
+                    raise ValueError("[QQOfficial] GroupMessage 缺少 group_openid")
 
                 if image_base64:
                     media = await self.upload_group_and_c2c_image(
@@ -525,7 +531,10 @@ class QQOfficialMessageEvent(AstrMessageEvent):
                 )
 
             case _:
-                pass
+                raise ValueError(
+                    "[QQOfficial] Unsupported message source type: "
+                    f"{type(source).__name__}"
+                )
 
         return True, ret
 
@@ -625,8 +634,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
 
         if not isinstance(result, dict):
             raise RuntimeError(
-                "Failed to upload image: response_type="
-                f"{type(result).__name__}"
+                f"Failed to upload image: response_type={type(result).__name__}"
             )
 
         return Media(
@@ -700,7 +708,9 @@ class QQOfficialMessageEvent(AstrMessageEvent):
             raise
 
         if not isinstance(result, dict):
-            raise RuntimeError(f"Failed to upload media, response is not dict: {result}")
+            raise RuntimeError(
+                f"Failed to upload media, response is not dict: {result}"
+            )
 
         return Media(
             file_uuid=result["file_uuid"],

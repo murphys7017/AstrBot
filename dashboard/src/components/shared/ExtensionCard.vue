@@ -178,8 +178,7 @@ const togglePin = () => {
         <div class="extension-meta-group">
           <div class="extension-title-row">
             <p
-              class="text-h3 font-weight-black extension-title"
-              :class="{ 'text-h4': $vuetify.display.xs }"
+              class="text-subtitle-1 font-weight-bold extension-title"
             >
               <v-tooltip
                 location="top"

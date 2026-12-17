@@ -268,7 +268,10 @@ class LarkMessageEvent(AstrMessageEvent):
                     continue
 
                 image_key = response.data.image_key
-                logger.debug("[Lark] Image upload completed: image_key_received=%s", bool(image_key))
+                logger.debug(
+                    "[Lark] Image upload completed: image_key_received=%s",
+                    bool(image_key),
+                )
                 if _stage:
                     ret.append(_stage.copy())
                     _stage.clear()
@@ -585,12 +588,15 @@ class LarkMessageEvent(AstrMessageEvent):
 
     async def send(self, message: MessageChain) -> None:
         """发送消息链到飞书，然后交给父类做框架级发送/记录"""
+        await self._send_reply(message)
+        await super().send(message)
+
+    async def _send_reply(self, message: MessageChain) -> None:
         await LarkMessageEvent.send_message_chain(
             message,
             self.bot,
             reply_message_id=self.message_obj.message_id,
         )
-        await super().send(message)
 
     @staticmethod
     async def _send_file_message(
@@ -858,7 +864,9 @@ class LarkMessageEvent(AstrMessageEvent):
             return None
 
         card_id = response.data.card_id
-        logger.debug("[Lark] Streaming card created: card_id_received=%s", bool(card_id))
+        logger.debug(
+            "[Lark] Streaming card created: card_id_received=%s", bool(card_id)
+        )
         return card_id
 
     async def _send_card_message(
@@ -964,7 +972,9 @@ class LarkMessageEvent(AstrMessageEvent):
                 len(response.msg or ""),
             )
         else:
-            logger.debug("[Lark] Streaming mode closed: card_id_present=%s", bool(card_id))
+            logger.debug(
+                "[Lark] Streaming mode closed: card_id_present=%s", bool(card_id)
+            )
 
     async def _fallback_send_streaming(self, generator, use_fallback: bool = False):
         """回退到非流式发送：缓冲全部文本后一次性发送，并保留父类副作用。"""
@@ -1056,6 +1066,21 @@ class LarkMessageEvent(AstrMessageEvent):
             sequence += 1
             await self._close_streaming_mode(card_id, sequence)
 
+        async def _finish_text_segment() -> None:
+            nonlocal card_id, sequence, delta, last_sent, done, sender_task
+            if card_id is None or sender_task is None:
+                return
+            done = True
+            text_changed.set()
+            await sender_task
+            await _flush_and_close_card()
+            card_id = None
+            sequence = 0
+            delta = ""
+            last_sent = ""
+            done = False
+            sender_task = None
+
         try:
             async for chain in generator:
                 if not isinstance(chain, MessageChain):
@@ -1108,6 +1133,9 @@ class LarkMessageEvent(AstrMessageEvent):
                             sender_task = asyncio.create_task(_sender_loop())
 
                         text_changed.set()
+                    else:
+                        await _finish_text_segment()
+                        await self._send_reply(MessageChain([comp]))
         finally:
             done = True
             text_changed.set()

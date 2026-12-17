@@ -138,3 +138,33 @@ async def test_rank_fusion_uses_local_sparse_rank_for_rrf_ties():
         "large-first",
         "large-second",
     ]
+
+
+@pytest.mark.asyncio
+async def test_rank_fusion_accepts_a_per_request_dense_weight():
+    dense_results = [
+        make_dense_result("semantic", 0.99),
+        make_dense_result("keyword", 0.10),
+    ]
+    sparse_results = [
+        make_sparse_result("keyword", 10.0),
+        make_sparse_result("semantic", 0.01),
+    ]
+
+    results = await RankFusion(kb_db=None).fuse(
+        dense_results=dense_results,
+        sparse_results=sparse_results,
+        dense_weight=0.0,
+    )
+
+    assert results[0].chunk_id == "keyword"
+
+
+@pytest.mark.asyncio
+async def test_rank_fusion_rejects_out_of_range_dense_weight():
+    with pytest.raises(ValueError, match="dense_weight must be between 0 and 1"):
+        await RankFusion(kb_db=None).fuse(
+            dense_results=[],
+            sparse_results=[],
+            dense_weight=1.1,
+        )

@@ -1145,11 +1145,15 @@ class KnowledgeBaseService(DashboardService):
                 return Response().error("缺少参数 kb_names 或格式错误").__dict__
 
             top_k = data.get("top_k", 5)
+            dense_weight = self.core_lifecycle.astrbot_config.get(
+                "kb_dense_weight", 0.9
+            )
 
             results = await kb_manager.retrieve(
                 query=query,
                 kb_names=kb_names,
                 top_m_final=top_k,
+                dense_weight=dense_weight,
             )
             result_list = []
             if results:

@@ -54,9 +54,8 @@ class ContextManager:
         Returns:
             The processed message list.
         """
+        result = messages
         try:
-            result = messages
-
             # 1. 基于轮次的截断 (Enforce max turns)
             if self.config.enforce_max_turns != -1:
                 result = self.truncator.truncate_by_turns(
@@ -79,7 +78,7 @@ class ContextManager:
             return result
         except Exception as e:
             logger.error(f"Error during context processing: {e}", exc_info=True)
-            return messages
+            return result
 
     async def _run_compression(
         self, messages: list[Message], prev_tokens: int
@@ -96,7 +95,16 @@ class ContextManager:
         """
         logger.debug("Compress triggered, starting compression...")
 
-        messages = await self.compressor(messages)
+        original_messages = list(messages)
+        try:
+            messages = await self.compressor(list(original_messages))
+        except Exception as e:
+            messages = original_messages
+            logger.error(
+                "Context compression failed, falling back to turn truncation: %s",
+                e,
+                exc_info=True,
+            )
 
         # double check
         tokens_after_summary = self.token_counter.count_tokens(messages)

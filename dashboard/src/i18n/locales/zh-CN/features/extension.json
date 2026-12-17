@@ -136,6 +136,7 @@
     "capabilityConfig": "能力清单配置",
     "docsTitle": "文档",
     "docsEmpty": "暂无文档",
+    "retryReadme": "重试",
     "changelogTitle": "更新日志",
     "changelogEmpty": "暂无更新日志",
     "subCommandsCount": "{count} 个子指令",

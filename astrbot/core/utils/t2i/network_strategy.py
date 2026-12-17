@@ -126,10 +126,43 @@ class NetworkRenderStrategy(RenderStrategy):
 
         self.endpoints = [self.BASE_RENDER_URL]
         self.template_manager = TemplateManager()
+        self._session: aiohttp.ClientSession | None = None
+        self._session_loop: asyncio.AbstractEventLoop | None = None
+        self._endpoints_task: asyncio.Task | None = None
+
+    def _get_session(self) -> aiohttp.ClientSession:
+        loop = asyncio.get_running_loop()
+        if (
+            self._session is not None
+            and not self._session.closed
+            and self._session_loop is not loop
+        ):
+            if self._session_loop is not None and not self._session_loop.is_closed():
+                raise RuntimeError(
+                    "NetworkRenderStrategy session is bound to another running event loop"
+                )
+            self._session = None
+            self._session_loop = None
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                trust_env=True,
+                connector=build_tls_connector(),
+            )
+            self._session_loop = loop
+        return self._session
+
+    async def close(self) -> None:
+        task, self._endpoints_task = self._endpoints_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        session, self._session, self._session_loop = self._session, None, None
+        if session is not None and not session.closed:
+            await session.close()
 
     async def initialize(self) -> None:
         if self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT:
-            asyncio.create_task(self.get_official_endpoints())
+            self._endpoints_task = asyncio.create_task(self.get_official_endpoints())
 
     async def get_template(self, name: str = "base") -> str:
         """通过名称获取文转图 HTML 模板"""
@@ -138,24 +171,20 @@ class NetworkRenderStrategy(RenderStrategy):
     async def get_official_endpoints(self) -> None:
         """获取官方的 t2i 端点列表。"""
         try:
-            async with aiohttp.ClientSession(
-                trust_env=True,
-                connector=build_tls_connector(),
-            ) as session:
-                async with session.get(
-                    "https://api.soulter.top/astrbot/t2i-endpoints",
-                ) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        all_endpoints: list[dict] = data.get("data", [])
-                        self.endpoints = [
-                            ep.get("url")
-                            for ep in all_endpoints
-                            if ep.get("active") and ep.get("url")
-                        ]
-                        logger.info(
-                            f"Successfully got {len(self.endpoints)} official T2I endpoints.",
-                        )
+            async with self._get_session().get(
+                "https://api.soulter.top/astrbot/t2i-endpoints",
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    all_endpoints: list[dict] = data.get("data", [])
+                    self.endpoints = [
+                        ep.get("url")
+                        for ep in all_endpoints
+                        if ep.get("active") and ep.get("url")
+                    ]
+                    logger.info(
+                        f"Successfully got {len(self.endpoints)} official T2I endpoints.",
+                    )
         except Exception as e:
             logger.error(f"Failed to get official endpoints: {e}")
 
@@ -195,45 +224,45 @@ class NetworkRenderStrategy(RenderStrategy):
         endpoints = self.endpoints.copy() if self.endpoints else [self.BASE_RENDER_URL]
         random.shuffle(endpoints)
         last_exception = None
+        session = self._get_session()
         for endpoint in endpoints:
             try:
-                async with aiohttp.ClientSession(
-                    trust_env=True,
-                    connector=build_tls_connector(),
-                ) as session:
-                    async with session.post(
-                        f"{endpoint}/generate",
-                        json=post_data,
-                    ) as resp:
-                        if resp.status != 200:
-                            raise RuntimeError(f"HTTP {resp.status}")
-                        if return_url:
-                            result = await resp.json()
-                            image_id = (
-                                result.get("data", {}).get("id")
-                                if isinstance(result, dict)
-                                and isinstance(result.get("data"), dict)
-                                else None
-                            )
-                            if not isinstance(image_id, str) or not image_id:
-                                raise RuntimeError(
-                                    "Render endpoint returned no image URL"
-                                )
-                            return f"{endpoint}/{image_id}"
+                async with session.post(
+                    f"{endpoint}/generate",
+                    json=post_data,
+                ) as resp:
+                    if resp.status != 200:
+                        raise RuntimeError(f"HTTP {resp.status}")
+                    if return_url:
+                        result = await resp.json()
+                        image_id = (
+                            result.get("data", {}).get("id")
+                            if isinstance(result, dict)
+                            and isinstance(result.get("data"), dict)
+                            else None
+                        )
+                        if not isinstance(image_id, str) or not image_id:
+                            raise RuntimeError("Render endpoint returned no image URL")
+                        return f"{endpoint}/{image_id}"
 
-                        image_data = await resp.read()
-                        content_type = (
-                            getattr(resp, "content_type", "") or ""
-                        ).lower()
-                        if not image_data or content_type.startswith(
+                    image_data = await resp.read()
+                    content_type = (getattr(resp, "content_type", "") or "").lower()
+                    if (
+                        not image_data
+                        or content_type.startswith(
                             ("text/", "application/json", "application/xml")
-                        ):
-                            raise RuntimeError(
-                                "Render endpoint returned an invalid image "
-                                f"(content_type={content_type or 'unknown'}, "
-                                f"bytes={len(image_data)})"
-                            )
-                        return save_temp_img(image_data)
+                        )
+                        or (
+                            content_type.startswith("application/")
+                            and content_type.endswith(("+json", "+xml"))
+                        )
+                    ):
+                        raise RuntimeError(
+                            "Render endpoint returned an invalid image "
+                            f"(content_type={content_type or 'unknown'}, "
+                            f"bytes={len(image_data)})"
+                        )
+                    return save_temp_img(image_data)
             except Exception as e:
                 last_exception = e
                 logger.warning(f"Endpoint {endpoint} failed: {e}, trying next...")

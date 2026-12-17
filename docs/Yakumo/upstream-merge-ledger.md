@@ -2546,3 +2546,49 @@ Validation:
 - Ruff checks, format checks, and `git diff --check` passed for the changed
   Python files and working tree.
 - Prompt optimization work remains outside this batch.
+
+## 2026-12-17 Second Twenty-Update Absorption Batch
+
+Reviewed and adapted twenty behavior updates against `upstream/master` at
+`d338c7f5195dbb2988951f23c95cf9e4630cb577`. The batch retains the local
+runtime and plugin architecture.
+
+The twenty absorbed behaviors are:
+
+1. Plugin-scoped KV storage on plugin context.
+2. Forward the global dense retrieval weight through Dashboard test retrieval.
+3. Reclaim expired rate-limit sessions.
+4. Preserve media-only assistant replies in history.
+5. Reuse and close T2I HTTP sessions while propagating cancellation.
+6. Filter undeclared arguments for permission-guarded plugin tools.
+7. Abort backup export when a database table fails to serialize.
+8. Propagate QQ Official send failures to callers.
+9. Send media in Lark streaming responses.
+10. Unwrap OpenAI `extra_body` configuration correctly.
+11. Preserve high-ranked FAISS results beyond the default candidate cap.
+12. Keep already-truncated conversation rounds when context compression fails,
+    then fall back to dropping older rounds.
+13. Bound plugin README requests with a timeout.
+14. Allow retrying failed plugin README requests.
+15. Ignore stale README responses after switching plugin details or unmounting.
+16. Make marketplace plugin cards operable with Enter and Space.
+17. Fall back to the default icon when a marketplace plugin logo fails to load.
+18. Use compact typography for installed plugin card titles.
+19. Preserve the primary provider error after fallback attempts fail.
+20. Skip fallback providers whose configured context window is too small, while
+    continuing to try them if context estimation itself fails.
+
+Also reviewed the nearby optional-import, backup serialization, reverse-WebSocket
+cleanup, and Dashboard accessibility updates; these are already equivalent in
+the local tree. The v3 conversation revision fixes do not apply to the local
+conversation schema. Prompt template optimization remains outside this batch.
+
+Validation:
+
+- Context manager and tool-loop runner suites passed: 99 tests.
+- Dashboard `vue-tsc --noEmit` passed after the card and plugin detail changes.
+- Complete selected-update suite passed: 276 tests, with existing dependency
+  deprecation warnings only.
+- Scoped Ruff checks, Ruff format checks, locale JSON parsing, and
+  `git diff --check` passed.
+- Prompt optimization remained outside the batch.
