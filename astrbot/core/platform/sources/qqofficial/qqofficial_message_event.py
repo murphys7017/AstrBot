@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import copy
+import json
 import logging
 import os
 import random
@@ -733,7 +734,7 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         markdown: message.MarkdownPayload | None = None,
         keyboard: message.Keyboard | None = None,
         stream: dict | None = None,
-    ) -> message.Message | None:
+    ) -> message.Message:
         payload = locals()
         payload.pop("self", None)
         if payload.get("msg_id") is None:
@@ -758,17 +759,25 @@ class QQOfficialMessageEvent(AstrMessageEvent):
         try:
             result = await _do_request()
         except APIReturnNoneError:
-            logger.warning(
-                f"[QQOfficial] post_c2c_message: 发送消息失败，API 返回 None，共尝试{retry_times}次后放弃"
+            logger.error(
+                "[QQOfficial] post_c2c_message failed: API returned None after %d attempts",
+                retry_times,
             )
-            return None
+            raise
+
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    "[QQOfficial] post_c2c_message returned invalid JSON string"
+                ) from exc
 
         if not isinstance(result, dict):
-            logger.error(
-                "[QQOfficial] post_c2c_message: response is not a dict: response_type=%s",
-                type(result).__name__,
+            raise RuntimeError(
+                "[QQOfficial] post_c2c_message returned unexpected response type: "
+                f"{type(result).__name__}"
             )
-            return None
 
         return message.Message(**result)
 
