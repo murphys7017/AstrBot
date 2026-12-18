@@ -153,6 +153,8 @@
         "recommended": "🥳 Рекомендуем",
         "allPlugins": "📦 Все плагины",
         "category": "Категория",
+        "showMoreCategories": "Показать категории",
+        "showFewerCategories": "Свернуть категории",
         "categories": {
             "all": "Все",
             "ai_tools": "AI Tools",

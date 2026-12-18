@@ -261,6 +261,7 @@ DEFAULT_CONFIG = {
     "interaction_middleware": {
         "enabled": True,
         "turn_timeout": 120.0,
+        "personal_runtime_follow_up_mode": "steer",
         "parallel_plugin_runtime_enabled": False,
         "plugin_parallel_window_seconds": 3.0,
         "persona_plugin_context_mode": "wait_complete",
@@ -4645,6 +4646,13 @@ CONFIG_METADATA_3 = {
                         "description": "单轮总超时秒数",
                         "type": "float",
                         "hint": "从进入 Personal Runtime 排队开始计时，Personal、Router、Core、插件工具、重试与 fallback 共用这一总预算。默认 120 秒，子阶段不会重置计时。",
+                    },
+                    "interaction_middleware.personal_runtime_follow_up_mode": {
+                        "description": "生成期间收到消息的处理方式",
+                        "type": "string",
+                        "options": ["steer", "queue"],
+                        "labels": ["插话（Steer）", "排队（Queue）"],
+                        "hint": "插话会中断当前 Core 任务或将消息作为 follow-up；排队会等待当前轮结束后再开始独立新轮次，每个会话最多等待 32 条消息。",
                     },
                 },
             },

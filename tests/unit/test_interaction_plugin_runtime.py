@@ -294,6 +294,32 @@ def test_personal_runtime_is_enabled_by_default_but_respects_explicit_disable():
     assert is_middleware_enabled({"interaction_middleware": {"enabled": False}}) is False
 
 
+def test_personal_runtime_follow_up_mode_defaults_and_validation():
+    assert (
+        load_interaction_agent_config({}).personal_runtime_follow_up_mode == "steer"
+    )
+    assert (
+        load_interaction_agent_config(
+            {
+                "interaction_middleware": {
+                    "personal_runtime_follow_up_mode": "queue"
+                }
+            }
+        ).personal_runtime_follow_up_mode
+        == "queue"
+    )
+    assert (
+        load_interaction_agent_config(
+            {
+                "interaction_middleware": {
+                    "personal_runtime_follow_up_mode": "invalid"
+                }
+            }
+        ).personal_runtime_follow_up_mode
+        == "steer"
+    )
+
+
 def test_router_model_settings_are_loaded():
     config = load_interaction_agent_config(
         {

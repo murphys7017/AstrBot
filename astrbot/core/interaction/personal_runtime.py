@@ -120,6 +120,7 @@ _ACTIVE_PERSONAL_TURN: contextvars.ContextVar[PersonalTurnContext | None] = (
 DEFAULT_IDLE_RUNTIME_TTL_SECONDS = 24 * 60 * 60
 DEFAULT_MAX_IDLE_RUNTIMES = 1024
 DEFAULT_MAX_PENDING_OBSERVATIONS = 64
+MAX_QUEUED_PLATFORM_TURNS = 32
 DEFAULT_OBSERVATION_DEBOUNCE_SECONDS = 1.5
 MAX_COALESCED_MATERIAL_FINGERPRINTS = 512
 OBSERVATION_RECOVERY_RETRY_SECONDS = 30.0
@@ -588,7 +589,12 @@ class _TurnAdmissionGate:
         self._active = False
         self._normal_waiters = 0
 
-    async def acquire(self, *, delayed: bool = False) -> None:
+    async def acquire(
+        self,
+        *,
+        delayed: bool = False,
+        max_normal_waiters: int | None = None,
+    ) -> None:
         async with self._condition:
             if delayed:
                 await self._condition.wait_for(
@@ -597,6 +603,11 @@ class _TurnAdmissionGate:
                 self._active = True
                 return
 
+            if (
+                max_normal_waiters is not None
+                and self._normal_waiters >= max_normal_waiters
+            ):
+                raise asyncio.QueueFull
             self._normal_waiters += 1
             try:
                 await self._condition.wait_for(lambda: not self._active)
@@ -1660,8 +1671,12 @@ class PersonalSessionRuntime:
         delayed_admission = bool(
             event.get_extra("_personal_runtime_delayed_admission", False)
         )
+        queue_follow_ups = (
+            self._interaction_config.personal_runtime_follow_up_mode == "queue"
+        )
         interrupted_core = (
             wait_if_busy
+            and not queue_follow_ups
             and not isinstance(event, RuntimeObservationEvent)
             and await self._interrupt_active_core_turn_for_new_input(
                 turn.state.deadline
@@ -1671,7 +1686,7 @@ class PersonalSessionRuntime:
         # into the old executor's supplemental-input channel first.
         capture = (
             self.follow_ups.try_capture(event)
-            if allow_follow_up and not interrupted_core
+            if allow_follow_up and not interrupted_core and not queue_follow_ups
             else None
         )
         deadline = turn.state.deadline
@@ -1711,7 +1726,14 @@ class PersonalSessionRuntime:
 
                 reservation.transition(PendingTurnState.QUEUED)
                 if wait_if_busy:
-                    await self.turn_lock.acquire(delayed=delayed_admission)
+                    await self.turn_lock.acquire(
+                        delayed=delayed_admission,
+                        max_normal_waiters=(
+                            MAX_QUEUED_PLATFORM_TURNS
+                            if queue_follow_ups and not delayed_admission
+                            else None
+                        ),
+                    )
                     lock_acquired = True
                 else:
                     lock_acquired = await self.turn_lock.try_acquire()

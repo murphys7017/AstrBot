@@ -1111,6 +1111,14 @@
           "description": "Total Turn Timeout Seconds",
           "hint": "Timing starts when the turn enters the Personal Runtime queue. Personal, Planner, Core, plugin tools, retries, and fallback share this total budget. The default is 120 seconds and sub-stages do not reset it."
         },
+        "personal_runtime_follow_up_mode": {
+          "description": "Message Handling During Generation",
+          "labels": [
+            "Interrupt (Steer)",
+            "Queue"
+          ],
+          "hint": "Interrupt stops the active Core task or sends the message as a follow-up. Queue waits for the current turn, then starts a separate turn; up to 32 messages may wait per session."
+        },
         "parallel_plugin_runtime_enabled": {
           "description": "Enable Parallel Plugin Runtime",
           "hint": "When disabled, official message handlers run on the legacy serial path before Personal. When enabled, every eligible ordinary turn uses one Coordinator for Personal and a Plugin Job; activated handlers, when present, enter that Plugin Job at the same t0. This is a whole-path switch, not a per-plugin setting. Keep it disabled until runtime validation is complete."

@@ -151,6 +151,8 @@
     "recommended": "🥳 おすすめ",
     "allPlugins": "📦 すべてのプラグイン",
     "category": "カテゴリ",
+    "showMoreCategories": "カテゴリをもっと表示",
+    "showFewerCategories": "カテゴリを折りたたむ",
     "categories": {
       "all": "すべて",
       "ai_tools": "AI ツール",

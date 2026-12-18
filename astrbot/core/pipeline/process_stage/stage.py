@@ -865,6 +865,14 @@ class ProcessStage(Stage):
                         allow_follow_up=not bool(activated_handlers),
                         wait_if_busy=not skip_busy_group_candidate,
                     )
+                except asyncio.QueueFull:
+                    event.stop_event()
+                    logger.info(
+                        "Personal Runtime rejected platform turn because its "
+                        "queue is full: session_id=%s",
+                        event.unified_msg_origin,
+                    )
+                    return
                 except TurnDeadlineExceeded as exc:
                     await self._handle_deadline_expiry(
                         event,

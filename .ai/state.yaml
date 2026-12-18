@@ -19,11 +19,20 @@ self_upstream_absorption_20261218:
     markdown and image-processing improvements, network-renderer close
     protection, and the official-style Dashboard plugin card refactor.
     Prompt/provider context compaction changes were reviewed and excluded.
+    After that review, three additional updates were adapted from
+    upstream/master 83886cf00: queued message handling during active generation,
+    scrollable Dashboard plugin-market category filters, and versioned plugin
+    dependencies adapted to the local loader, reload, update, and lifecycle
+    paths. The official branch remains unmerged.
   validation: >-
     Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
     compileall, and git diff --check. Dashboard vue-tsc and production build
-    passed. The build retained only the existing mdi-platform and mdi-subset
-    icon scan warnings.
+    passed. The follow-up dependency and queue tests passed (4 tests); changed
+    Python files passed Ruff and compileall, and Dashboard typecheck and
+    production build passed. Locale JSON and git diff --check passed. The
+    combined legacy Personal Runtime suites retain 29 failures from existing
+    config defaults and incomplete test fixtures. Builds retain the existing
+    mdi-platform and mdi-subset icon scan warnings.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.

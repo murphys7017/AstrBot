@@ -177,6 +177,8 @@
     "recommended": "🥳 推荐",
     "allPlugins": "📦 全部插件",
     "category": "分类",
+    "showMoreCategories": "展开分类",
+    "showFewerCategories": "收起分类",
     "categories": {
       "all": "全部",
       "ai_tools": "AI 增强",

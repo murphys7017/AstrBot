@@ -2,7 +2,7 @@
 import MarketPluginCard from "@/components/extension/MarketPluginCard.vue";
 import PluginSortControl from "@/components/extension/PluginSortControl.vue";
 import defaultPluginIcon from "/favicon.svg";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { normalizeTextInput } from "@/utils/inputValue";
 
 const props = defineProps({
@@ -170,11 +170,11 @@ const marketSortItems = computed(() => [
   { title: tm("sort.updated"), value: "updated" },
 ]);
 
-const marketCategorySelectItems = computed(() =>
-  marketCategoryItems.value.map((item) => ({
-    title: `${item.label || ""} (${item.count || 0})`,
-    value: item.value,
-  })),
+const showAllMarketCategories = ref(false);
+const visibleMarketCategoryItems = computed(() =>
+  showAllMarketCategories.value
+    ? marketCategoryItems.value
+    : marketCategoryItems.value.slice(0, 7),
 );
 
 const openMarketPluginDetail = (plugin) => {
@@ -299,24 +299,73 @@ const openMarketPluginDetail = (plugin) => {
                   </v-btn>
                 </div>
 
-                <div
-                  class="d-flex align-center"
-                  style="gap: 8px; flex-wrap: wrap"
-                >
-                  <v-select
+                <div class="market-controls">
+                  <div
                     v-if="marketCategoryItems.length > 0"
-                    v-model="marketCategoryFilter"
-                    :items="marketCategorySelectItems"
-                    item-title="title"
-                    item-value="value"
-                    :label="tm('market.category')"
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    class="market-filter-control"
-                    :menu-props="{ openOnHover: true, closeOnContentClick: false }"
-                  ></v-select>
-
+                    class="market-category-row"
+                  >
+                    <div
+                      class="market-category-scroll"
+                      :class="{ 'is-expanded': showAllMarketCategories }"
+                      role="group"
+                      :aria-label="tm('market.category')"
+                    >
+                      <v-btn
+                        v-for="item in visibleMarketCategoryItems"
+                        :key="item.value"
+                        size="small"
+                        density="comfortable"
+                        :variant="
+                          marketCategoryFilter === item.value
+                            ? 'tonal'
+                            : 'text'
+                        "
+                        :color="
+                          marketCategoryFilter === item.value
+                            ? 'primary'
+                            : undefined
+                        "
+                        class="market-category-button"
+                        :aria-pressed="marketCategoryFilter === item.value"
+                        @click="marketCategoryFilter = item.value"
+                      >
+                        {{ item.label }}
+                        <span class="market-category-count">{{ item.count }}</span>
+                      </v-btn>
+                    </div>
+                    <v-tooltip
+                      v-if="marketCategoryItems.length > 7"
+                      :text="
+                        showAllMarketCategories
+                          ? tm('market.showFewerCategories')
+                          : tm('market.showMoreCategories')
+                      "
+                      location="top"
+                    >
+                      <template #activator="{ props: tooltipProps }">
+                        <v-btn
+                          v-bind="tooltipProps"
+                          icon
+                          size="small"
+                          variant="text"
+                          :aria-label="
+                            showAllMarketCategories
+                              ? tm('market.showFewerCategories')
+                              : tm('market.showMoreCategories')
+                          "
+                          @click="showAllMarketCategories = !showAllMarketCategories"
+                        >
+                          <v-icon>
+                            {{
+                              showAllMarketCategories
+                                ? "mdi-chevron-up"
+                                : "mdi-chevron-down"
+                            }}
+                          </v-icon>
+                        </v-btn>
+                      </template>
+                    </v-tooltip>
+                  </div>
                   <PluginSortControl
                     v-model="sortBy"
                     :items="marketSortItems"
@@ -408,15 +457,54 @@ const openMarketPluginDetail = (plugin) => {
 </template>
 
 <style scoped>
-.market-filter-control {
-  min-width: 190px;
-  max-width: 220px;
+.market-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
-.market-filter-control :deep(.v-field__input),
-.market-filter-control :deep(.v-field-label),
-.market-filter-control :deep(.v-select__selection-text),
-.market-filter-control :deep(.v-field__prepend-inner) {
-  font-size: 0.875rem;
+.market-category-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+
+.market-category-scroll {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: min(70vw, 760px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.market-category-scroll.is-expanded {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+.market-category-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.market-category-count {
+  margin-left: 4px;
+  opacity: 0.7;
+}
+
+@media (max-width: 720px) {
+  .market-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .market-category-scroll {
+    max-width: calc(100vw - 112px);
+  }
 }
 </style>

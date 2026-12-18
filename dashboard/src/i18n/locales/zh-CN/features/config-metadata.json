@@ -1522,6 +1522,14 @@
           "description": "单轮总超时秒数",
           "hint": "从进入 Personal Runtime 排队开始计时，Personal、Planner、Core、插件工具、重试与 fallback 共用这一总预算。默认 120 秒，子阶段不会重置计时。"
         },
+        "personal_runtime_follow_up_mode": {
+          "description": "生成期间收到消息的处理方式",
+          "labels": [
+            "插话（Steer）",
+            "排队（Queue）"
+          ],
+          "hint": "插话会中断当前 Core 任务或将消息作为 follow-up；排队会等待当前轮结束后再开始独立新轮次，每个会话最多等待 32 条消息。"
+        },
         "parallel_plugin_runtime_enabled": {
           "description": "启用插件三线并行运行时",
           "hint": "关闭时，官方消息 Handler 在 Personal 之前按旧串行路径执行。开启后，合格的普通对话由 Coordinator 同时启动 Personal 与 Plugin Job；若存在 activated Handlers，它们整体进入同一 Plugin Job。这不是按插件开关，完成真实运行验收前请保持关闭。"

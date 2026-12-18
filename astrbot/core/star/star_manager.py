@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import heapq
 import inspect
 import json
 import keyword
@@ -76,6 +77,10 @@ except ImportError:
 
 class PluginVersionIncompatibleError(Exception):
     """Raised when plugin astrbot_version is incompatible with current AstrBot."""
+
+
+class PluginDependencyError(ValueError):
+    """Raised when a declared plugin dependency cannot be satisfied."""
 
 
 class PluginDependencyInstallError(Exception):
@@ -523,6 +528,43 @@ class PluginManager:
             if "desc" not in metadata and "description" in metadata:
                 metadata["desc"] = metadata["description"]
 
+            raw_dependencies = metadata.get("dependencies", {})
+            if not isinstance(raw_dependencies, dict):
+                raise PluginDependencyError(
+                    "Plugin dependencies must map author/name to a version range."
+                )
+            dependencies: dict[str, SpecifierSet] = {}
+            for dependency, specifier in raw_dependencies.items():
+                if (
+                    not isinstance(dependency, str)
+                    or len(parts := dependency.split("/")) != 2
+                    or any(
+                        not part
+                        or part != part.strip()
+                        or not part.isprintable()
+                        or ":" in part
+                        for part in parts
+                    )
+                ):
+                    raise PluginDependencyError(
+                        f"Invalid plugin dependency ID {dependency!r}. Use author/name."
+                    )
+                dependency_id = "/".join(part.lower() for part in parts)
+                if dependency_id in dependencies:
+                    raise PluginDependencyError(
+                        f"Duplicate plugin dependency {dependency_id!r}."
+                    )
+                if not isinstance(specifier, str) or not specifier.strip():
+                    raise PluginDependencyError(
+                        f"Plugin dependency {dependency_id!r} requires a version range."
+                    )
+                try:
+                    dependencies[dependency_id] = SpecifierSet(specifier)
+                except InvalidSpecifier as exc:
+                    raise PluginDependencyError(
+                        f"Invalid version range {specifier!r} for plugin dependency {dependency_id!r}."
+                    ) from exc
+
             if (
                 "name" not in metadata
                 or "desc" not in metadata
@@ -632,9 +674,202 @@ class PluginManager:
                 else metadata["pages"]
                 if isinstance(metadata.get("pages"), list)
                 else [],
+                dependencies=dependencies,
             )
 
         return metadata
+
+    @staticmethod
+    def _plan_plugin_loads(
+        modules: list[dict],
+        *,
+        plugin_store_path: str,
+        reserved_plugin_path: str,
+        specified_module_path: str | None = None,
+        specified_dir_name: str | None = None,
+    ) -> tuple[list[dict], dict[str, StarMetadata], dict[str, Exception]]:
+        """Order manifest-backed plugins before import and retain parse failures."""
+        selected: list[tuple[dict, str, str, str]] = []
+        manifests: dict[str, StarMetadata] = {}
+        errors: dict[str, Exception] = {}
+        providers: dict[str, list[str]] = {}
+
+        for module in modules:
+            name = module["pname"]
+            entry = module["module"]
+            reserved = bool(module.get("reserved", False))
+            namespace = (
+                "astrbot.builtin_stars" if reserved else "data.plugins"
+            )
+            module_path = f"{namespace}.{name}.{entry}"
+            root = reserved_plugin_path if reserved else plugin_store_path
+            plugin_path = os.path.join(root, name)
+            selected.append((module, module_path, name, plugin_path))
+            if not PluginManager._find_plugin_metadata_path(plugin_path):
+                continue
+            try:
+                manifest = PluginManager._load_plugin_metadata(plugin_path)
+                if manifest is not None:
+                    manifests[module_path] = manifest
+                    providers.setdefault(manifest.plugin_id, []).append(module_path)
+            except Exception as exc:
+                errors[module_path] = exc
+
+        if specified_module_path or specified_dir_name:
+            targets = {
+                module_path
+                for _, module_path, name, _ in selected
+                if (
+                    not specified_module_path
+                    or module_path == specified_module_path
+                )
+                and (not specified_dir_name or name == specified_dir_name)
+            }
+            included = set(targets)
+            pending = list(targets)
+            while pending:
+                module_path = pending.pop()
+                manifest = manifests.get(module_path)
+                if manifest is None:
+                    continue
+                for dependency_id in manifest.dependencies:
+                    providers_for_id = providers.get(dependency_id, [])
+                    if len(providers_for_id) == 1 and providers_for_id[0] not in included:
+                        included.add(providers_for_id[0])
+                        pending.append(providers_for_id[0])
+            selected = [
+                item for item in selected if item[1] in included
+            ]
+            manifests = {
+                path: manifest
+                for path, manifest in manifests.items()
+                if path in included
+            }
+            errors = {path: error for path, error in errors.items() if path in included}
+
+        dependencies: dict[str, set[str]] = {
+            module_path: set() for _, module_path, _, _ in selected
+        }
+        for module_path, manifest in manifests.items():
+            if module_path in errors:
+                continue
+            for dependency_id in manifest.dependencies:
+                matching = providers.get(dependency_id, [])
+                if len(matching) == 1:
+                    dependencies[module_path].add(matching[0])
+
+        dependents: dict[str, set[str]] = {path: set() for path in dependencies}
+        remaining = {path: len(required) for path, required in dependencies.items()}
+        for consumer, required_paths in dependencies.items():
+            for provider_path in required_paths:
+                dependents[provider_path].add(consumer)
+
+        module_order = {
+            module_path: index
+            for index, (_, module_path, _, _) in enumerate(selected)
+        }
+        ready = [
+            (module_order[path], path)
+            for path, count in remaining.items()
+            if count == 0
+        ]
+        heapq.heapify(ready)
+        ordered_paths: list[str] = []
+        while ready:
+            _, provider_path = heapq.heappop(ready)
+            ordered_paths.append(provider_path)
+            for consumer in dependents[provider_path]:
+                remaining[consumer] -= 1
+                if remaining[consumer] == 0:
+                    heapq.heappush(ready, (module_order[consumer], consumer))
+
+        cyclic = set(remaining) - set(ordered_paths)
+        if cyclic:
+            cycle_names = ", ".join(
+                sorted(
+                    manifests[path].plugin_id
+                    for path in cyclic
+                    if path in manifests
+                )
+            )
+            for path in cyclic:
+                errors[path] = PluginDependencyError(
+                    f"Plugin is blocked by a dependency cycle involving: {cycle_names}"
+                )
+
+        module_by_path = {path: module for module, path, _, _ in selected}
+        ordered = [module_by_path[path] for path in ordered_paths]
+        ordered.extend(
+            module_by_path[path]
+            for _, path, _, _ in selected
+            if path in cyclic
+        )
+        return ordered, manifests, errors
+
+    @staticmethod
+    def _check_plugin_dependencies(
+        plugin: StarMetadata,
+        *,
+        exclude: StarMetadata | None = None,
+    ) -> None:
+        loaded: dict[str, list[StarMetadata]] = {}
+        for candidate in star_registry:
+            if candidate is exclude or not candidate.initialized:
+                continue
+            loaded.setdefault(candidate.plugin_id, []).append(candidate)
+
+        for dependency_id, specifier in plugin.dependencies.items():
+            providers = loaded.get(dependency_id, [])
+            if len(providers) != 1:
+                reason = (
+                    "has multiple active installations"
+                    if providers
+                    else "is not loaded"
+                )
+                raise PluginDependencyError(
+                    f"Plugin {plugin.plugin_id!r} requires {dependency_id!r} "
+                    f"({specifier}), which {reason}."
+                )
+            provider = providers[0]
+            try:
+                compatible = Version(provider.version or "") in specifier
+            except InvalidVersion:
+                compatible = False
+            if not compatible:
+                raise PluginDependencyError(
+                    f"Plugin {plugin.plugin_id!r} requires {dependency_id!r} "
+                    f"({specifier}), but {provider.version!r} is loaded."
+                )
+
+    @staticmethod
+    def _check_plugin_dependents(
+        provider: StarMetadata,
+        replacement: StarMetadata | None = None,
+    ) -> None:
+        dependents = [
+            (plugin, plugin.dependencies[provider.plugin_id])
+            for plugin in star_registry
+            if plugin.initialized
+            and plugin is not provider
+            and provider.plugin_id in plugin.dependencies
+        ]
+        if not dependents:
+            return
+
+        replacement_version = None
+        if replacement is not None and replacement.plugin_id == provider.plugin_id:
+            try:
+                replacement_version = Version(replacement.version or "")
+            except InvalidVersion:
+                pass
+
+        for plugin, requirement in dependents:
+            if replacement_version is None or replacement_version not in requirement:
+                raise PluginDependencyError(
+                    f"Plugin {plugin.plugin_id!r} requires {provider.plugin_id!r} "
+                    f"({requirement}); disable the dependent before removing or "
+                    "replacing its provider with an incompatible version."
+                )
 
     @staticmethod
     def _load_plugin_i18n(plugin_path: str) -> dict[str, dict]:
@@ -1080,6 +1315,20 @@ class PluginManager:
             # 只重载指定插件
             smd = star_map.get(specified_module_path)
             if smd:
+                plugin_store = (
+                    self.reserved_plugin_path
+                    if smd.reserved
+                    else self.plugin_store_path
+                )
+                replacement = None
+                if smd.root_dir_name:
+                    replacement = self._load_plugin_metadata(
+                        os.path.join(plugin_store, smd.root_dir_name)
+                    )
+                if replacement is not None:
+                    self._check_plugin_dependents(smd, replacement)
+                    if smd.activated:
+                        self._check_plugin_dependencies(replacement, exclude=smd)
                 drain_path = (
                     None
                     if specified_module_path == pre_drained_module_path
@@ -1133,6 +1382,13 @@ class PluginManager:
         if plugin_modules is None:
             return False, "未找到任何插件模块"
 
+        plugin_modules, manifests, planning_errors = self._plan_plugin_loads(
+            plugin_modules,
+            plugin_store_path=self.plugin_store_path,
+            reserved_plugin_path=self.reserved_plugin_path,
+            specified_module_path=specified_module_path,
+            specified_dir_name=specified_dir_name,
+        )
         has_load_error = False
 
         # 导入插件模块，并尝试实例化插件类
@@ -1155,22 +1411,20 @@ class PluginManager:
                 path = "data.plugins." if not reserved else "astrbot.builtin_stars."
                 path += root_dir_name + "." + module_str
 
-                # 检查是否需要载入指定的插件
-                if specified_module_path and path != specified_module_path:
-                    continue
-                if specified_dir_name and root_dir_name != specified_dir_name:
-                    continue
+                if path in planning_errors:
+                    raise planning_errors[path]
+                if (
+                    (specified_module_path or specified_dir_name)
+                    and path != specified_module_path
+                    and root_dir_name != specified_dir_name
+                ):
+                    existing = star_map.get(path)
+                    if existing is not None and existing.initialized:
+                        continue
 
                 deferred_metadata = None
                 if path in inactivated_plugins:
-                    try:
-                        deferred_metadata = self._load_plugin_metadata(
-                            plugin_path=plugin_dir_path,
-                        )
-                    except Exception:
-                        # Legacy plugins without a manifest still need the normal
-                        # import path so their info() metadata can be discovered.
-                        deferred_metadata = None
+                    deferred_metadata = manifests.get(path)
 
                 if deferred_metadata is None:
                     logger.info("Loading plugin %s ...", root_dir_name)
@@ -1282,6 +1536,7 @@ class PluginManager:
                             metadata.astrbot_version = metadata_yaml.astrbot_version
                             metadata.i18n = metadata_yaml.i18n
                             metadata.views = metadata_yaml.views
+                            metadata.dependencies = metadata_yaml.dependencies
                     except Exception as e:
                         logger.warning(
                             f"插件 {root_dir_name} 元数据载入失败: {e!s}。使用默认元数据。",
@@ -1533,6 +1788,8 @@ class PluginManager:
                 metadata.star_handler_full_names = full_names
 
                 # 执行 initialize() 方法
+                if metadata.activated:
+                    self._check_plugin_dependencies(metadata)
                 if hasattr(metadata.star_cls, "initialize") and metadata.star_cls:
                     with plugin_owner_scope(
                         metadata.module_path,
@@ -1540,6 +1797,8 @@ class PluginManager:
                         root_dir_name=metadata.root_dir_name,
                     ):
                         await metadata.star_cls.initialize()
+
+                metadata.initialized = bool(metadata.activated and metadata.star_cls)
 
                 # 触发插件加载事件
                 handlers = star_handlers_registry.get_handlers_by_event_type(
@@ -1871,6 +2130,7 @@ class PluginManager:
                 raise Exception("插件不存在。")
             if plugin.reserved:
                 raise Exception("该插件是 AstrBot 保留插件，无法卸载。")
+            self._check_plugin_dependents(plugin)
             root_dir_name = plugin.root_dir_name
             ppath = self.plugin_store_path
 
@@ -2256,6 +2516,15 @@ class PluginManager:
                 old_plugin_unloaded = False
                 try:
                     async with self._drain_plugin_execution(original_module_path):
+                        replacement = self._load_plugin_metadata(
+                            update_plan.staged_plugin_path
+                        )
+                        self._check_plugin_dependents(plugin, replacement)
+                        if replacement is not None and plugin.activated:
+                            self._check_plugin_dependencies(
+                                replacement,
+                                exclude=plugin,
+                            )
                         await self._ensure_plugin_requirements(
                             update_plan.staged_plugin_path,
                             plugin_name,
@@ -2330,6 +2599,7 @@ class PluginManager:
             plugin = self.context.get_registered_star(plugin_name)
             if not plugin:
                 raise Exception("插件不存在。")
+            self._check_plugin_dependents(plugin)
 
             # 等待后台 Handler 释放 lease 后再终止插件资源。
             async with self._drain_plugin_execution(plugin.module_path):
@@ -2362,6 +2632,7 @@ class PluginManager:
         """Run the async lifecycle hook or the deprecated destructor fallback."""
         logger.info(f"正在终止插件 {star_metadata.name} ...")
 
+        star_metadata.initialized = False
         if not star_metadata.activated:
             # 说明之前已经被禁用了
             logger.debug(f"插件 {star_metadata.name} 未被激活，不需要终止，跳过。")
@@ -2431,6 +2702,7 @@ class PluginManager:
         plugin = self.context.get_registered_star(plugin_name)
         if plugin is None:
             raise Exception(f"插件 {plugin_name} 不存在。")
+        self._check_plugin_dependencies(plugin)
         inactivated_plugins: list = await sp.global_get("inactivated_plugins", [])
         inactivated_llm_tools: list = await sp.global_get("inactivated_llm_tools", [])
         if plugin.module_path in inactivated_plugins:

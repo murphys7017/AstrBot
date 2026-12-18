@@ -596,6 +596,90 @@ async def test_context_send_message_keeps_proactive_message_boundary():
 
 
 @pytest.mark.asyncio
+async def test_queue_mode_preserves_fifo_and_bounds_waiting_messages(monkeypatch):
+    metadata = _metadata(support_personal_runtime=True)
+    context = _context_for_runtime(_RecordingPlatform(metadata))
+    context._runtime_observation_sensors = []
+    manager = PersonalRuntimeManager()
+    runtime_config = {
+        "interaction_middleware": {
+            "enabled": True,
+            "personal_runtime_follow_up_mode": "queue",
+        }
+    }
+    monkeypatch.setattr(
+        personal_runtime_module,
+        "MAX_QUEUED_PLATFORM_TURNS",
+        2,
+    )
+    active_event = _DirectEvent(metadata)
+    second_event = _DirectEvent(metadata)
+    third_event = _DirectEvent(metadata)
+    overflow_event = _DirectEvent(metadata)
+    active_admission = None
+    queued_admissions = []
+    queued_tasks = []
+
+    async def admit(event):
+        async with manager.submit_platform_event(
+            event,
+            "default",
+            context,
+            runtime_config,
+        ) as submission:
+            return await submission.admit(allow_follow_up=True)
+
+    try:
+        active_admission = await admit(active_event)
+        assert active_admission.lease is not None
+        runtime = next(iter(manager._sessions.values()))
+        interrupt = AsyncMock(return_value=True)
+        capture = Mock()
+        runtime._interrupt_active_core_turn_for_new_input = interrupt
+        runtime.follow_ups.try_capture = capture
+
+        queued_tasks = [
+            asyncio.create_task(admit(second_event)),
+            asyncio.create_task(admit(third_event)),
+        ]
+        for _ in range(100):
+            if runtime.turn_lock._normal_waiters == 2:
+                break
+            await asyncio.sleep(0)
+        assert runtime.turn_lock._normal_waiters == 2
+        with pytest.raises(asyncio.QueueFull):
+            await admit(overflow_event)
+
+        interrupt.assert_not_awaited()
+        capture.assert_not_called()
+        assert not active_event.is_stopped()
+
+        await active_admission.lease.release()
+        for task, expected_event in zip(queued_tasks, (second_event, third_event)):
+            queued_admission = await asyncio.wait_for(task, timeout=1)
+            queued_admissions.append(queued_admission)
+            assert queued_admission.turn.event is expected_event
+            assert queued_admission.lease is not None
+            await queued_admission.lease.release()
+    finally:
+        for task in queued_tasks:
+            if not task.done():
+                task.cancel()
+        if queued_tasks:
+            await asyncio.gather(*queued_tasks, return_exceptions=True)
+        for admission in queued_admissions:
+            if admission.lease is not None and not admission.lease.released:
+                await admission.lease.release()
+        if (
+            active_admission is not None
+            and active_admission.lease is not None
+            and not active_admission.lease.released
+        ):
+            await active_admission.lease.release()
+        await manager.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_context_send_message_captures_same_session_plugin_media():
     metadata = _metadata()
     platform = _RecordingPlatform(metadata)

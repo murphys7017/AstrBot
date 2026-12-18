@@ -177,6 +177,8 @@
     "recommended": "🥳 Recommended",
     "allPlugins": "📦 All Extensions",
     "category": "Category",
+    "showMoreCategories": "Show more categories",
+    "showFewerCategories": "Show fewer categories",
     "categories": {
       "all": "All",
       "ai_tools": "AI Tools",

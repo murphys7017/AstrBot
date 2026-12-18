@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
+from packaging.specifiers import SpecifierSet
+
 from astrbot.core.config import AstrBotConfig
 
 star_registry: list[StarMetadata] = []
@@ -61,6 +63,9 @@ class StarMetadata:
     activated: bool = True
     """是否被激活"""
 
+    initialized: bool = field(default=False, init=False, repr=False, compare=False)
+    """Whether the active plugin instance completed initialization."""
+
     config: AstrBotConfig | None = None
     """插件配置"""
 
@@ -80,6 +85,9 @@ class StarMetadata:
 
     astrbot_version: str | None = None
     """插件要求的 AstrBot 版本范围（PEP 440 specifier，如 >=4.13.0,<4.17.0）"""
+
+    dependencies: dict[str, SpecifierSet] = field(default_factory=dict)
+    """Required plugins keyed by normalized author/name."""
 
     i18n: dict[str, dict] = field(default_factory=dict)
     """插件自带的国际化文案，按 locale 分组。"""

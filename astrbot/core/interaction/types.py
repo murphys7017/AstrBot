@@ -207,6 +207,7 @@ class InteractionRouteDecision:
 class InteractionAgentConfig:
     enabled: bool = True
     turn_timeout: float = 120.0
+    personal_runtime_follow_up_mode: str = "steer"
     parallel_plugin_runtime_enabled: bool = False
     plugin_parallel_window_seconds: float = 3.0
     persona_plugin_context_mode: str = "wait_complete"

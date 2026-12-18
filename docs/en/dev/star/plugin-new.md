@@ -152,6 +152,17 @@ If you only want to declare a minimum version, use:
 If the current AstrBot version does not satisfy this range, the plugin will be blocked from loading with a compatibility error.
 In the WebUI installation flow, you can choose to "Ignore Warning and Install" to bypass this check.
 
+### Declare Plugin Dependencies (Optional)
+
+Plugins can declare other AstrBot plugins and their version ranges in `metadata.yaml`. Dependency IDs use `author/plugin_name` and are case-insensitive. AstrBot loads dependencies first, then checks that their versions satisfy the declared ranges.
+
+```yaml
+dependencies:
+  astrbot/astrbot_plugin_example: ">=1.2,<2"
+```
+
+A missing dependency, incompatible version, or dependency cycle prevents the plugin from loading. AstrBot also checks for running dependents before enabling, disabling, or uninstalling a provider.
+
 ### Debugging Plugins
 
 AstrBot uses a runtime plugin injection mechanism. Therefore, when debugging plugins, you need to start the AstrBot main application.

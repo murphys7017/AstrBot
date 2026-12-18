@@ -35,6 +35,11 @@ def _expression_output_mode(value: Any) -> str:
     return normalized if normalized in {"prompt_only", "provider_native_json", "provider_native_json_schema"} else "prompt_only"
 
 
+def _personal_runtime_follow_up_mode(value: Any) -> str:
+    normalized = str(value or "steer").strip().lower()
+    return normalized if normalized in {"steer", "queue"} else "steer"
+
+
 def is_middleware_enabled(config: Any) -> bool:
     interaction_config = config.get("interaction_middleware", {})
     return bool(interaction_config.get("enabled", True))
@@ -116,6 +121,9 @@ def load_interaction_agent_config(config: Any) -> InteractionAgentConfig:
                 interaction_config.get("turn_timeout", 120.0),
                 120.0,
             ),
+        ),
+        personal_runtime_follow_up_mode=_personal_runtime_follow_up_mode(
+            interaction_config.get("personal_runtime_follow_up_mode", "steer")
         ),
         parallel_plugin_runtime_enabled=bool(
             interaction_config.get("parallel_plugin_runtime_enabled", False)
