@@ -12,6 +12,7 @@ import {
   normalizeShikiLanguage,
   renderShikiCode,
 } from "@/utils/shiki";
+import { normalizeMarkdownLinks } from "@/utils/markdownLinks.mjs";
 
 // 1. 在 setup 作用域创建 MarkdownIt 实例
 const md = new MarkdownIt({
@@ -232,6 +233,7 @@ async function updateRenderedHtml() {
 
   const tempDiv = document.createElement("div");
   tempDiv.innerHTML = cleanHtml;
+  normalizeMarkdownLinks(tempDiv, props.repoUrl);
 
   const slugCounts = new Map();
   tempDiv.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {
@@ -242,14 +244,6 @@ async function updateRenderedHtml() {
 
     const slug = slugifyHeading(heading.textContent, slugCounts);
     if (slug) heading.id = slug;
-  });
-
-  tempDiv.querySelectorAll("a").forEach((link) => {
-    const href = link.getAttribute("href");
-    if (href && (href.startsWith("http") || href.startsWith("//"))) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-    }
   });
 
   tempDiv.querySelectorAll("[data-code-block-index]").forEach((placeholder) => {

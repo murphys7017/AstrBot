@@ -8,6 +8,7 @@ import { useI18n } from "@/i18n/composables";
 import { usePluginI18n } from "@/utils/pluginI18n";
 import PluginPlatformChip from "@/components/shared/PluginPlatformChip.vue";
 import PluginCapabilityInventory from "@/components/shared/PluginCapabilityInventory.vue";
+import { normalizeMarkdownLinks } from "@/utils/markdownLinks.mjs";
 
 const props = defineProps({
   plugin: {
@@ -594,7 +595,11 @@ const goBack = () => {
   router.push({ name: "Extensions", hash: `#${detailSourceTab.value}` });
 };
 
-const renderMarkdown = (source) => {
+const renderMarkdown = (
+  source,
+  baseUrl = props.plugin?.repo || props.marketPlugin?.repo,
+  baseKind = "repo",
+) => {
   const normalizedSource = String(source || "")
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'");
@@ -602,6 +607,7 @@ const renderMarkdown = (source) => {
   const cleanHtml = DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_OPTIONS);
   const container = document.createElement("div");
   container.innerHTML = cleanHtml;
+  normalizeMarkdownLinks(container, baseUrl, baseKind);
 
   const usedIds = new Set();
   container.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((heading) => {
@@ -743,7 +749,7 @@ const fetchReadme = async () => {
         readmeEmpty.value = true;
         return;
       }
-      renderedReadme.value = renderMarkdown(content);
+      renderedReadme.value = renderMarkdown(content, url, "document");
     } catch (err) {
       if (requestId === readmeRequestId) {
         readmeError.value = err?.message || String(err);
