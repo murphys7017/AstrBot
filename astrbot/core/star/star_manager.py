@@ -1791,12 +1791,19 @@ class PluginManager:
                 if metadata.activated:
                     self._check_plugin_dependencies(metadata)
                 if hasattr(metadata.star_cls, "initialize") and metadata.star_cls:
-                    with plugin_owner_scope(
-                        metadata.module_path,
-                        plugin_name=metadata.name,
-                        root_dir_name=metadata.root_dir_name,
-                    ):
-                        await metadata.star_cls.initialize()
+                    service_registry = getattr(self.context, "service", None)
+                    lifecycle = (
+                        service_registry._lifecycle(metadata)
+                        if service_registry is not None
+                        else contextlib.nullcontext()
+                    )
+                    with lifecycle:
+                        with plugin_owner_scope(
+                            metadata.module_path,
+                            plugin_name=metadata.name,
+                            root_dir_name=metadata.root_dir_name,
+                        ):
+                            await metadata.star_cls.initialize()
 
                 metadata.initialized = bool(metadata.activated and metadata.star_cls)
 
@@ -2633,6 +2640,9 @@ class PluginManager:
         logger.info(f"正在终止插件 {star_metadata.name} ...")
 
         star_metadata.initialized = False
+        service_registry = getattr(getattr(self, "context", None), "service", None)
+        if service_registry is not None:
+            service_registry._remove(star_metadata)
         if not star_metadata.activated:
             # 说明之前已经被禁用了
             logger.debug(f"插件 {star_metadata.name} 未被激活，不需要终止，跳过。")

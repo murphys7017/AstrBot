@@ -334,6 +334,10 @@ class Context:
         """知识库管理器"""
         self.cron_manager = cron_manager
         """Cron job manager, initialized by core lifecycle."""
+        from .plugin_service import PluginServiceRegistry
+
+        self.service = PluginServiceRegistry()
+        """Typed services shared by plugins in this AstrBot instance."""
         self.subagent_orchestrator = subagent_orchestrator
         self.core_execution_ledger = core_execution_ledger
         self._proactive_message_dispatcher: ProactiveMessageDispatcher | None = None
