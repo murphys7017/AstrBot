@@ -11,6 +11,7 @@ const props = defineProps<{
   };
   name: string;
   description: string;
+  authorLink?: string;
 }>();
 
 const failedLogo = ref("");
@@ -27,10 +28,29 @@ const author = computed(() => {
   if (typeof value === "string") return value.trim();
   return value?.name || "";
 });
+
+const emit = defineEmits<{
+  click: [event: MouseEvent | KeyboardEvent];
+}>();
+
+const handleKeydown = (event: KeyboardEvent) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  emit("click", event);
+};
 </script>
 
 <template>
-  <v-card class="plugin-card" variant="flat" :ripple="false">
+  <v-card
+    class="plugin-card"
+    variant="flat"
+    :ripple="false"
+    role="button"
+    tabindex="0"
+    :aria-label="name"
+    @click="emit('click', $event)"
+    @keydown="handleKeydown"
+  >
     <div class="plugin-layout">
       <img class="logo" :src="logo" alt="" @error="failedLogo = logo" />
       <div class="summary">
@@ -47,7 +67,16 @@ const author = computed(() => {
               {{ name }}
             </span>
             <span v-if="author" class="author" :title="author">
-              {{ author }}
+              <a
+                v-if="authorLink"
+                :href="authorLink"
+                target="_blank"
+                rel="noopener noreferrer"
+                @click.stop
+              >
+                {{ author }}
+              </a>
+              <template v-else>{{ author }}</template>
             </span>
           </div>
           <slot name="badge" />
