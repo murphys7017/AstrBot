@@ -7,7 +7,9 @@ AstrBot provides "powerful" configuration parsing and visualization features. Us
 
 ## Configuration Definition
 
-To register configurations, first add a `_conf_schema.json` JSON file in your plugin directory.
+To register configurations, add a `config.schema.json` JSON file in your plugin directory.
+
+AstrBot continues to support the legacy `_conf_schema.json` filename. If both files exist, `config.schema.json` takes precedence. Renaming the schema does not change where user configuration is stored. Keep the legacy filename when your plugin must support older AstrBot versions.
 
 The file content is a `Schema` that represents the configuration. The Schema is in JSON format, for example:
 
@@ -203,7 +205,7 @@ Saved config example:
 
 ## Using Configuration in Plugins
 
-When loading plugins, AstrBot will check if there's a `_conf_schema.json` file in the plugin directory. If it exists, it will automatically parse the configuration and save it under `data/config/<plugin_name>_config.json` (a configuration file entity created according to the Schema), and pass it to `__init__()` when instantiating the plugin class.
+When loading plugins, AstrBot checks for `config.schema.json` or `_conf_schema.json` in the plugin directory. It parses the schema, stores configuration under `data/config/<plugin_name>_config.json`, and passes it to `__init__()` when instantiating the plugin class.
 
 ```py
 from astrbot.api import AstrBotConfig

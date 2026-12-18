@@ -2,7 +2,7 @@
   <div class="project-sessions-container fade-in">
     <div class="project-header">
       <div class="project-header-info">
-        <span class="project-header-emoji">{{ project?.emoji || "📁" }}</span>
+        <span class="project-header-emoji" aria-hidden="true">{{ project?.emoji || "📁" }}</span>
         <h2 class="project-header-title">{{ project?.title }}</h2>
       </div>
       <p class="project-header-description" v-if="project?.description">

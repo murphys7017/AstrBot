@@ -59,7 +59,7 @@
                         <v-icon>mdi-emoticon</v-icon>
                       </template>
                       <v-list-item-title>{{ t('overview.emoji') }}</v-list-item-title>
-                      <v-list-item-subtitle>{{ kb.emoji || '📚' }}</v-list-item-subtitle>
+                      <v-list-item-subtitle aria-hidden="true">{{ kb.emoji || '📚' }}</v-list-item-subtitle>
                     </v-list-item>
 
                     <v-list-item>

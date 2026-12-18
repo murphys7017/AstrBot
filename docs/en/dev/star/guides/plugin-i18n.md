@@ -7,7 +7,7 @@ Plugins can provide `.astrbot-plugin/i18n/*.json` files in their own directory s
 ```text
 your_plugin/
   metadata.yaml
-  _conf_schema.json
+  config.schema.json
   .astrbot-plugin/
     i18n/
       zh-CN.json
@@ -19,7 +19,7 @@ Locale file names use WebUI locales, such as `zh-CN.json` and `en-US.json`. Each
 When the current locale has no translation, a field is missing, or the locale file does not exist, AstrBot falls back to the default text:
 
 - Plugin names, card short descriptions, and descriptions fall back to `display_name`, `short_desc`, and `desc` in `metadata.yaml`.
-- Configuration text falls back to `description`, `hint`, and `labels` in `_conf_schema.json`.
+- Configuration text falls back to `description`, `hint`, and `labels` in `config.schema.json` (or the legacy `_conf_schema.json`).
 - Page text falls back to the Page directory name, default Page title, or fallback text provided by page code.
 
 ## Metadata
@@ -38,9 +38,9 @@ When the current locale has no translation, a field is missing, or the locale fi
 
 ## Configuration
 
-`config` overrides text from `_conf_schema.json`. The structure is nested by configuration item name.
+`config` overrides text from `config.schema.json`. The structure is nested by configuration item name.
 
-Example `_conf_schema.json`:
+Example `config.schema.json`:
 
 ```json
 {
@@ -126,7 +126,7 @@ Use `onContext()` to react to WebUI language changes; with this listener, the Pa
 
 ## Nested Configuration
 
-For `object` items in `_conf_schema.json`, translations use the same nested field structure.
+For `object` items in `config.schema.json`, translations use the same nested field structure.
 
 ```json
 {

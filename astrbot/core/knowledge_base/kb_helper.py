@@ -20,7 +20,6 @@ from astrbot.core.provider.provider import (
 from astrbot.core.provider.provider import (
     Provider as LLMProvider,
 )
-from astrbot.core.utils.error_redaction import safe_error
 
 from .chunking.base import BaseChunker
 from .chunking.markdown import MarkdownChunker
@@ -201,10 +200,9 @@ class KBHelper:
             rp = await self.get_rp()
         except Exception as e:
             logger.warning(
-                "知识库 %s(%s) 初始化重排序能力失败，将跳过重排序: %s",
-                self.kb.kb_name,
+                "Failed to initialize reranking for knowledge base %s: %s",
                 self.kb.kb_id,
-                safe_error("", e),
+                type(e).__name__,
             )
 
         from astrbot.core.db.vec_db.faiss_impl.vec_db import FaissVecDB

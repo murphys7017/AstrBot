@@ -10,6 +10,10 @@ from typing import Any
 
 import astrbot.core.message.components as Comp
 from astrbot.core.platform import AstrMessageEvent
+from astrbot.core.star.context import (
+    current_plugin_owner_scope,
+    plugin_owner_scope,
+)
 
 USER_SESSIONS: dict[str, "SessionWaiter"] = {}  # 存储 SessionWaiter 实例
 FILTERS: list["SessionFilter"] = []  # 存储 SessionFilter 实例
@@ -31,6 +35,8 @@ class SessionController:
 
     def stop(self, error: Exception | None = None) -> None:
         """立即结束这个会话"""
+        if self.current_event and not self.current_event.is_set():
+            self.current_event.set()
         if not self.future.done():
             if error:
                 self.future.set_exception(error)
@@ -46,6 +52,9 @@ class SessionController:
             当 reset_timeout 设置为 False 时, 代表继续维持原来的超时时间, 新 timeout = 原来剩余的timeout + timeout (可以 < 0)
 
         """
+        if self.future.done():
+            return
+
         new_ts = time.time()
 
         if reset_timeout:
@@ -120,6 +129,7 @@ class SessionWaiter:
 
         self._lock = asyncio.Lock()
         """需要保证一个 session 同时只有一个 trigger"""
+        self._owner_module_path: str | None = None
 
     async def register_wait(
         self,
@@ -128,6 +138,8 @@ class SessionWaiter:
     ) -> Any:
         """等待外部输入并处理"""
         self.handler = handler
+        owner = current_plugin_owner_scope()
+        self._owner_module_path = owner.module_path if owner else None
         USER_SESSIONS[self.session_id] = self
 
         # 开始一个会话保持事件
@@ -165,7 +177,8 @@ class SessionWaiter:
                 try:
                     # TODO: 这里使用 create_task，跟踪 task，防止超时后这里 handler 仍然在执行
                     assert session.handler is not None
-                    await session.handler(session.session_controller, event)
+                    with plugin_owner_scope(session._owner_module_path):
+                        await session.handler(session.session_controller, event)
                 except Exception as e:
                     session.session_controller.stop(e)
 

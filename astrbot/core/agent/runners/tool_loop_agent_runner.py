@@ -203,7 +203,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     async def _complete_with_assistant_response(self, llm_resp: LLMResponse) -> None:
         """Finalize the current step as a plain assistant response with no tool calls."""
         parts = []
-        if llm_resp.reasoning_content is not None or llm_resp.reasoning_signature:
+        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
             parts.append(
                 ThinkPart(
                     think=llm_resp.reasoning_content or "",
@@ -850,6 +850,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         candidates = [self.provider, *self.fallback_providers]
         total_candidates = len(candidates)
+        initial_provider = self.provider
         last_exception: Exception | None = None
         primary_failure: LLMResponse | Exception | None = None
         skipped_fallbacks: list[tuple[str, int, int]] = []
@@ -970,11 +971,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                                 )
                             raise
             except TurnDeadlineExceeded:
+                self.provider = initial_provider
                 raise
             except TimeoutError as exc:
                 if self.deadline is not None and self.deadline.expired():
+                    self.provider = initial_provider
                     raise TurnDeadlineExceeded("provider_request") from exc
                 if candidate_has_stream_output:
+                    self.provider = initial_provider
                     raise
                 if last_exception is None:
                     last_exception = exc
@@ -988,6 +992,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         exc,
                         exc_info=True,
                     )
+                    self.provider = initial_provider
                     raise
                 if last_exception is None:
                     last_exception = exc
@@ -1002,6 +1007,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 continue
 
         if isinstance(primary_failure, LLMResponse):
+            self.provider = initial_provider
             if skipped_fallbacks:
                 _, context_tokens, candidate_limit = skipped_fallbacks[0]
                 primary_failure = copy.copy(primary_failure)
@@ -1013,6 +1019,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             yield primary_failure
             return
         if isinstance(primary_failure, Exception):
+            self.provider = initial_provider
             skipped_note = ""
             if skipped_fallbacks:
                 _, context_tokens, candidate_limit = skipped_fallbacks[0]
@@ -1029,6 +1036,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             return
         if last_exception:
+            self.provider = initial_provider
             skipped_note = ""
             if skipped_fallbacks:
                 _, context_tokens, candidate_limit = skipped_fallbacks[0]
@@ -1045,6 +1053,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
             )
             return
         if skipped_fallbacks:
+            self.provider = initial_provider
             candidate_id, context_tokens, candidate_limit = skipped_fallbacks[0]
             yield LLMResponse(
                 role="err",
@@ -1054,6 +1063,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 ),
             )
             return
+        self.provider = initial_provider
         yield LLMResponse(
             role="err",
             completion_text="All available chat models are unavailable.",
@@ -1529,7 +1539,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
             # 将结果添加到上下文中
             parts = []
-            if llm_resp.reasoning_content is not None or llm_resp.reasoning_signature:
+            if llm_resp.reasoning_content or llm_resp.reasoning_signature:
                 parts.append(
                     ThinkPart(
                         think=llm_resp.reasoning_content or "",
@@ -2173,7 +2183,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.stats.end_time = time.time()
 
         parts = []
-        if llm_resp.reasoning_content is not None or llm_resp.reasoning_signature:
+        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
             parts.append(
                 ThinkPart(
                     think=llm_resp.reasoning_content or "",

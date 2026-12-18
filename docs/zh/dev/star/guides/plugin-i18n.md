@@ -7,7 +7,7 @@
 ```text
 your_plugin/
   metadata.yaml
-  _conf_schema.json
+  config.schema.json
   .astrbot-plugin/
     i18n/
       zh-CN.json
@@ -19,7 +19,7 @@ your_plugin/
 当当前语言没有对应翻译、某个字段缺失，或语言文件不存在时，AstrBot 会回退到默认文案：
 
 - 插件名称、卡片短描述和描述回退到 `metadata.yaml` 中的 `display_name`、`short_desc`、`desc`。
-- 配置项文案回退到 `_conf_schema.json` 中的 `description`、`hint`、`labels`。
+- 配置项文案回退到 `config.schema.json`（或旧文件名 `_conf_schema.json`）中的 `description`、`hint`、`labels`。
 - Page 文案回退到 Page 目录名、Page 默认标题或页面代码中提供的 fallback。
 
 ## 元数据
@@ -38,9 +38,9 @@ your_plugin/
 
 ## 配置项
 
-`config` 用于覆盖 `_conf_schema.json` 中的配置文案。结构按配置项名称嵌套。
+`config` 用于覆盖 `config.schema.json` 中的配置文案。结构按配置项名称嵌套。
 
-例如 `_conf_schema.json`：
+例如 `config.schema.json`：
 
 ```json
 {
@@ -126,7 +126,7 @@ bridge.onContext(render);
 
 ## 嵌套配置
 
-如果 `_conf_schema.json` 中有 `object` 类型配置，翻译也按同样的字段结构继续嵌套。
+如果 `config.schema.json` 中有 `object` 类型配置，翻译也按同样的字段结构继续嵌套。
 
 ```json
 {

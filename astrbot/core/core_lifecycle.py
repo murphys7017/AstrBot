@@ -55,7 +55,7 @@ from astrbot.core.platform_message_history_mgr import PlatformMessageHistoryMana
 from astrbot.core.plugin_runtime import plugin_owner_module_path
 from astrbot.core.postprocess import get_postprocess_manager
 from astrbot.core.provider.manager import ProviderManager
-from astrbot.core.star.context import Context
+from astrbot.core.star.context import Context, plugin_owner_scope
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.star.star_manager import PluginManager
 from astrbot.core.subagent_orchestrator import SubAgentOrchestrator
@@ -67,6 +67,8 @@ from astrbot.core.utils.temp_dir_cleaner import TempDirCleaner
 
 from . import astrbot_config, html_renderer
 from .event_bus import MAX_PENDING_EVENTS, EventBus
+
+PLATFORM_RESTART_TIMEOUT = 10
 
 
 class AstrBotCoreLifecycle:
@@ -626,9 +628,13 @@ class AstrBotCoreLifecycle:
                         owner_module_path,
                     )
 
+                async def invoke_handler():
+                    with plugin_owner_scope(owner_module_path):
+                        return await handler.handler()
+
                 await runtime.run_foreground_call(
                     (owner_module_path,),
-                    handler.handler,
+                    invoke_handler,
                     on_draining=on_draining,
                 )
             except BaseException:
@@ -714,7 +720,35 @@ class AstrBotCoreLifecycle:
                 await shutdown_step("provider_manager", provider_manager.terminate)
             platform_manager = getattr(self, "platform_manager", None)
             if platform_manager is not None:
-                await shutdown_step("platform_manager", platform_manager.terminate)
+                async def terminate_platforms_with_deadline() -> None:
+                    shutdown = asyncio.create_task(platform_manager.terminate())
+                    try:
+                        done, _ = await asyncio.wait(
+                            {shutdown},
+                            timeout=PLATFORM_RESTART_TIMEOUT,
+                        )
+                        if done:
+                            shutdown.result()
+                            return
+                        logger.warning(
+                            "Platform shutdown timed out after %s seconds; continuing restart.",
+                            PLATFORM_RESTART_TIMEOUT,
+                        )
+                    finally:
+                        if not shutdown.done():
+                            shutdown.cancel()
+                            shutdown.add_done_callback(
+                                lambda task: (
+                                    None
+                                    if task.cancelled()
+                                    else task.exception()
+                                )
+                            )
+
+                await shutdown_step(
+                    "platform_manager",
+                    terminate_platforms_with_deadline,
+                )
             kb_manager = getattr(self, "kb_manager", None)
             if kb_manager is not None:
                 await shutdown_step("kb_manager", kb_manager.terminate)

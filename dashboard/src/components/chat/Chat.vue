@@ -274,7 +274,7 @@
                     @click="switchLanguage(lang.value as Locale)"
                   >
                     <template #prepend>
-                      <span class="language-flag">{{ lang.flag }}</span>
+                      <span class="language-flag" aria-hidden="true">{{ lang.flag }}</span>
                     </template>
                     <v-list-item-title>{{ lang.label }}</v-list-item-title>
                     <template #append>

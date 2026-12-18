@@ -500,6 +500,10 @@ class ProviderGoogleGenAI(Provider):
                                 )
                         else:
                             parts.append(process_audio_url(item["audio_url"]))
+                    if not parts:
+                        # A history turn containing only an unavailable image
+                        # still needs valid non-empty user content.
+                        parts = [types.Part.from_text(text=" ")]
                 else:
                     parts = [create_text_part(content)]
                 append_or_extend(gemini_contents, parts, types.UserContent)
@@ -609,13 +613,16 @@ class ProviderGoogleGenAI(Provider):
         `prompt_token_count` includes tokens served from cache, so subtract
         `cached_content_token_count` to avoid double-counting cached input
         (matching the OpenAI provider's TokenUsage accounting).
+        `candidates_token_count` excludes thinking tokens, which Gemini bills
+        as output, so add `thoughts_token_count` to the output.
         """
         prompt_tokens = usage_metadata.prompt_token_count or 0
         cached = usage_metadata.cached_content_token_count or 0
+        thinking = getattr(usage_metadata, "thoughts_token_count", 0) or 0
         return TokenUsage(
             input_other=prompt_tokens - cached,
             input_cached=cached,
-            output=usage_metadata.candidates_token_count or 0,
+            output=(usage_metadata.candidates_token_count or 0) + thinking,
         )
 
     @staticmethod

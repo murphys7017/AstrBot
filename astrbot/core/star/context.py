@@ -56,6 +56,7 @@ from astrbot.core.star.filter.platform_adapter_type import (
 )
 from astrbot.core.subagent_orchestrator import SubAgentOrchestrator
 from astrbot.core.utils.astrbot_path import get_astrbot_system_tmp_path
+from astrbot.core.utils.plugin_kv_store import PluginStorage
 
 from ..exceptions import ProviderNotFoundError
 from .filter.command import CommandFilter
@@ -691,6 +692,17 @@ class Context:
     def get_all_embedding_providers(self) -> list[EmbeddingProvider]:
         """获取所有用于 Embedding 任务的 Provider。"""
         return self.provider_manager.embedding_provider_insts
+
+    @property
+    def storage(self) -> PluginStorage:
+        """Get persistent storage for the plugin currently executing."""
+        owner = current_plugin_owner_scope()
+        metadata = star_map.get(owner.module_path) if owner else None
+        return PluginStorage(metadata.plugin_id if metadata else None)
+
+    def get_all_rerank_providers(self) -> list[RerankProvider]:
+        """获取所有用于 Rerank 任务的 Provider。"""
+        return self.provider_manager.rerank_provider_insts
 
     def get_using_provider(
         self,

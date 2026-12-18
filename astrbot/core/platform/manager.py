@@ -14,6 +14,7 @@ from astrbot.core.config.domains import (
     materialize_config_value,
 )
 from astrbot.core.plugin_runtime import plugin_owner_module_path
+from astrbot.core.star.context import plugin_owner_scope
 from astrbot.core.star.star_handler import EventType, star_handlers_registry, star_map
 from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
 
@@ -320,11 +321,15 @@ class PlatformManager:
                 logger.info(
                     f"hook(on_platform_loaded) -> {plugin.name if plugin is not None else owner_module_path} - {handler.handler_name}",
                 )
+                async def invoke_handler():
+                    with plugin_owner_scope(owner_module_path):
+                        return await handler.handler()
+
                 runtime = getattr(self, "plugin_execution_runtime", None)
                 if runtime is not None and owner_module_path:
                     await runtime.run_foreground_call(
                         (owner_module_path,),
-                        handler.handler,
+                        invoke_handler,
                         on_draining=lambda _exc: logger.warning(
                             "DIAG plugin.hook_skipped: event=%s handler=%s "
                             "reason=module_draining module_path=%s",
@@ -334,7 +339,7 @@ class PlatformManager:
                         ),
                     )
                 else:
-                    await handler.handler()
+                    await invoke_handler()
             except Exception:
                 logger.error(traceback.format_exc())
 

@@ -11,12 +11,13 @@ _AUTH_JSON_FIELD_PATTERN = re.compile(
     r"(?i)(?P<prefix>(?P<kq>['\"])authorization(?P=kq)\s*:\s*)(?P<vq>['\"])bearer\s+[^'\"]+(?P=vq)"
 )
 _QUERY_FIELD_PATTERN = re.compile(
-    rf"(?i)(?P<prefix>{_SECRET_KEYS}\s*=\s*)(?P<value>[^&'\" ]+)"
+    rf"(?i)(?P<prefix>{_SECRET_KEYS}\s*=\s*)(?P<value>[^&'\"\s]+)"
 )
 _QUERY_PARAM_PATTERN = re.compile(
-    r"(?i)(?P<prefix>[?&](?:api_?key|key|access_?token|auth_?token|rkey)=)(?P<value>[^&'\" ]+)"
+    r"(?i)(?P<prefix>[?&](?:api_?key|key|access_?token|auth_?token|rkey)=)(?P<value>[^&'\"\s]+)"
 )
-_BEARER_TOKEN = r"[A-Za-z0-9._~+/-]+=*"
+# Provider errors may echo tokens containing embedded "=" characters.
+_BEARER_TOKEN = r"[A-Za-z0-9._~+/=-]+"
 _AUTH_HEADER_PATTERN = re.compile(
     rf"(?i)(?P<prefix>\bauthorization\s*:\s*bearer\s+){_BEARER_TOKEN}"
 )
@@ -76,9 +77,8 @@ def _redact_tokens(text: str) -> str:
 
 def redact_sensitive_text(text: str) -> str:
     text = _redact_json_like(text)
-    text = _redact_query_like(text)
     text = _redact_tokens(text)
-    return text
+    return _redact_query_like(text)
 
 
 def safe_error(

@@ -1,24 +1,16 @@
 <script setup lang="ts">
-import { ref, computed, watch, useAttrs } from "vue";
-import { useCustomizerStore } from "@/stores/customizer";
+import { computed, ref } from "vue";
 import { useModuleI18n } from "@/i18n/composables";
+import { usePluginI18n } from "@/utils/pluginI18n";
 import UninstallConfirmDialog from "./UninstallConfirmDialog.vue";
 import PluginPlatformChip from "./PluginPlatformChip.vue";
+import PluginCard from "@/components/extension/PluginCard.vue";
 import StyledMenu from "./StyledMenu.vue";
-import defaultPluginIcon from "/favicon.svg";
 
 const props = defineProps({
   extension: {
     type: Object,
     required: true,
-  },
-  marketMode: {
-    type: Boolean,
-    default: false,
-  },
-  highlight: {
-    type: Boolean,
-    default: false,
   },
   isPinned: {
     type: Boolean,
@@ -26,7 +18,6 @@ const props = defineProps({
   },
 });
 
-// 定义要发送到父组件的事件
 const emit = defineEmits([
   "configure",
   "update",
@@ -40,494 +31,278 @@ const emit = defineEmits([
   "toggle-pin",
 ]);
 
-const showUninstallDialog = ref(false);
-
-const attrs = useAttrs();
-
-// 国际化
 const { tm } = useModuleI18n("features/extension");
+const { pluginName, pluginDesc } = usePluginI18n();
+const showUninstallDialog = ref(false);
 
 const supportPlatforms = computed(() => {
   const platforms = props.extension?.support_platforms;
-  if (!Array.isArray(platforms)) {
-    return [];
-  }
-  return platforms.filter((item) => typeof item === "string");
+  return Array.isArray(platforms)
+    ? platforms.filter((item) => typeof item === "string")
+    : [];
 });
-
-const astrbotVersionRequirement = computed(() => {
-  const versionSpec = props.extension?.astrbot_version;
-  return typeof versionSpec === "string" && versionSpec.trim().length
-    ? versionSpec.trim()
-    : "";
-});
-
-const logoLoadFailed = ref(false);
-
-const logoSrc = computed(() => {
-  const logo = props.extension?.logo;
-  if (logoLoadFailed.value) {
-    return defaultPluginIcon;
-  }
-  return typeof logo === "string" && logo.trim().length
-    ? logo
-    : defaultPluginIcon;
-});
-
-watch(
-  () => props.extension?.logo,
-  () => {
-    logoLoadFailed.value = false;
-  },
-);
-
-// 操作函数
-const configure = () => {
-  emit("configure", props.extension);
-};
-
-const updateExtension = () => {
-  emit("update", props.extension);
-};
-
-const reloadExtension = () => {
-  emit("reload", props.extension);
-};
-
-const uninstallExtension = async () => {
-  showUninstallDialog.value = true;
-};
-
-const handleUninstallConfirm = (options: {
-  deleteConfig: boolean;
-  deleteData: boolean;
-}) => {
-  emit("uninstall", props.extension, options);
-};
-
-const toggleActivation = () => {
-  emit("toggle-activation", props.extension);
-};
-
-const viewHandlers = () => {
-  emit("view-handlers", props.extension);
-};
-
-const viewReadme = () => {
-  emit("view-readme", props.extension);
-};
-
-const viewChangelog = () => {
-  emit("view-changelog", props.extension);
-};
 
 const pages = computed(() => {
   const value = Array.isArray(props.extension?.views)
     ? props.extension.views
     : props.extension?.pages;
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+  return Array.isArray(value)
+    ? value.filter((item) => typeof item === "string")
+    : [];
 });
 
-const hasPages = computed(() => pages.value.length > 0);
+const astrbotVersionRequirement = computed(() => {
+  const value = props.extension?.astrbot_version;
+  return typeof value === "string" ? value.trim() : "";
+});
 
-const openView = () => {
-  emit("open-view", props.extension);
+const updateLabel = computed(() => {
+  const version = props.extension?.online_version;
+  return version
+    ? `${tm("card.actions.updateTo")} ${version}`
+    : tm("card.actions.reinstall");
+});
+
+const updateExtension = () => {
+  emit("update", props.extension);
 };
 
-const togglePin = () => {
-  emit("toggle-pin", props.extension);
+const confirmUninstall = (options: {
+  deleteConfig: boolean;
+  deleteData: boolean;
+}) => {
+  emit("uninstall", props.extension, options);
 };
-
 </script>
 
 <template>
-  <v-card
-    v-bind="attrs"
-    class="extension-card mx-auto d-flex flex-column h-100"
-    elevation="0"
-    height="100%"
-    :ripple="false"
-    variant="outlined"
-    :style="{
-      position: 'relative',
-      backgroundColor:
-        useCustomizerStore().uiTheme === 'PurpleTheme'
-          ? marketMode
-            ? '#f8f0dd'
-            : '#ffffff'
-          : marketMode
-            ? '#3a3425'
-            : '#282833',
-      color:
-        useCustomizerStore().uiTheme === 'PurpleTheme'
-          ? '#000000dd'
-          : '#ffffffdd',
-    }"
+  <PluginCard
+    v-bind="$attrs"
+    class="installed"
+    :plugin="extension"
+    :name="pluginName(extension)"
+    :description="pluginDesc(extension)"
   >
-    <v-card-text class="extension-card-text">
-      <div class="extension-content-row">
-        <div class="extension-image-container">
-          <img
-            :src="logoSrc"
-            :alt="extension.name"
-            class="extension-logo"
-            @error="logoLoadFailed = true"
+    <template v-if="extension.reserved" #badge>
+      <v-chip color="primary" size="x-small" label>
+        {{ tm("status.system") }}
+      </v-chip>
+    </template>
+
+    <template #controls>
+      <v-tooltip
+        location="top"
+        :text="isPinned ? tm('buttons.unpin') : tm('buttons.pin')"
+      >
+        <template #activator="{ props: pinProps }">
+          <v-btn
+            v-bind="pinProps"
+            :aria-label="isPinned ? tm('buttons.unpin') : tm('buttons.pin')"
+            :aria-pressed="isPinned"
+            :color="isPinned ? 'primary' : undefined"
+            :icon="isPinned ? 'mdi-pin' : 'mdi-pin-outline'"
+            variant="text"
+            @click.stop="emit('toggle-pin', extension)"
           />
-        </div>
+        </template>
+      </v-tooltip>
+      <v-chip
+        v-if="extension.failed"
+        color="error"
+        size="small"
+        prepend-icon="mdi-alert-circle-outline"
+        label
+      >
+        {{ tm("status.loadFailed") }}
+      </v-chip>
+      <v-switch
+        v-else
+        :model-value="extension.activated"
+        :aria-label="
+          extension.activated ? tm('buttons.disable') : tm('buttons.enable')
+        "
+        color="primary"
+        density="compact"
+        hide-details
+        inset
+        @update:model-value="emit('toggle-activation', extension)"
+      />
+    </template>
 
-        <div class="extension-meta-group">
-          <div class="extension-title-row">
-            <p
-              class="text-subtitle-1 font-weight-bold extension-title"
-            >
-              <v-tooltip
-                location="top"
-                :text="
-                  extension.display_name?.length &&
-                  extension.display_name !== extension.name
-                    ? `${extension.display_name} (${extension.name})`
-                    : extension.name
-                "
-              >
-                <template v-slot:activator="{ props: titleTooltipProps }">
-                  <span v-bind="titleTooltipProps" class="extension-title__text">{{
-                    extension.display_name?.length
-                      ? extension.display_name
-                      : extension.name
-                  }}</span>
-                </template>
-              </v-tooltip>
-              <span v-if="extension.version" class="extension-version">
-                {{ extension.version }}
-              </span>
-              <v-chip
-                v-if="extension.reserved"
-                color="primary"
-                size="x-small"
-                class="extension-system-chip"
-              >
-                {{ tm("status.system") }}
-              </v-chip>
-              <v-tooltip
-                location="top"
-                v-if="extension?.has_update && !marketMode"
-              >
-                <template v-slot:activator="{ props: tooltipProps }">
-                  <v-icon
-                    v-bind="tooltipProps"
-                    color="warning"
-                    class="ml-2"
-                    icon="mdi-update"
-                    size="small"
-                    style="cursor: pointer"
-                    @click.stop="updateExtension"
-                  ></v-icon>
-                </template>
-                <span
-                  >{{ tm("card.status.hasUpdate") }}:
-                  {{ extension.online_version }}</span
-                >
-              </v-tooltip>
-            </p>
-
-            <template v-if="!marketMode">
-              <v-tooltip location="left">
-                <template v-slot:activator="{ props: tooltipProps }">
-                  <div class="extension-switch-wrap" @click.stop>
-                    <div
-                      v-bind="tooltipProps"
-                      style="display: inline-flex; align-items: center"
-                    >
-                      <v-switch
-                        :model-value="extension.activated"
-                        color="success"
-                        density="compact"
-                        hide-details
-                        inset
-                        @update:model-value="toggleActivation"
-                      ></v-switch>
-                    </div>
-                  </div>
-                </template>
-                <span>{{
-                  extension.activated ? tm("buttons.disable") : tm("buttons.enable")
-                }}</span>
-              </v-tooltip>
-            </template>
-          </div>
-
-          <div class="extension-chip-group d-flex flex-wrap">
-            <v-chip
-              v-if="extension?.has_update"
-              color="warning"
-              label
-              size="small"
-              style="cursor: pointer"
-              @click.stop="updateExtension"
-            >
-              <v-icon icon="mdi-arrow-up-bold" start></v-icon>
-              {{ extension.online_version }}
-            </v-chip>
-            <v-chip
-              v-for="tag in extension.tags"
-              :key="tag"
-              :color="tag === 'danger' ? 'error' : 'primary'"
-              label
-              size="small"
-            >
-              {{ tag === "danger" ? tm("tags.danger") : tag }}
-            </v-chip>
-            <PluginPlatformChip :platforms="supportPlatforms" />
-            <v-chip
-              v-if="astrbotVersionRequirement"
-              color="secondary"
-              variant="outlined"
-              label
-              size="small"
-            >
-              AstrBot: {{ astrbotVersionRequirement }}
-            </v-chip>
-          </div>
-
-          <div
-            class="extension-desc"
-            :class="{ 'text-caption': $vuetify.display.xs }"
-          >
-            {{ extension.desc }}
-          </div>
-        </div>
+    <template v-if="extension.failed" #message>
+      <div class="text-error load-error" :title="extension.error">
+        {{ extension.error || tm("status.unknown") }}
       </div>
-    </v-card-text>
+    </template>
 
-    <v-card-actions class="extension-actions" @click.stop>
-      <template v-if="!marketMode">
-        <v-spacer></v-spacer>
-        <v-tooltip location="top">
-          <template v-slot:activator="{ props: pinTooltipProps }">
-            <v-btn
-              v-bind="pinTooltipProps"
-              :aria-label="isPinned ? tm('buttons.unpin') : tm('buttons.pin')"
-              :color="isPinned ? 'primary' : 'secondary'"
-              :icon="isPinned ? 'mdi-pin' : 'mdi-pin-outline'"
-              size="small"
-              variant="tonal"
-              class="extension-pin-btn"
-              @click="togglePin"
-            ></v-btn>
-          </template>
-          <span>{{ isPinned ? tm("buttons.unpin") : tm("buttons.pin") }}</span>
-        </v-tooltip>
+    <template #platforms>
+      <PluginPlatformChip :platforms="supportPlatforms" />
+    </template>
 
-        <v-tooltip location="top" :text="tm('buttons.viewDocs')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-book-open-page-variant"
-              size="small"
-              variant="tonal"
-              color="info"
-              @click="viewReadme"
-            ></v-btn>
-          </template>
-        </v-tooltip>
+    <template #metadata>
+      <span v-if="extension.version" class="version" :title="extension.version">
+        {{ extension.version }}
+      </span>
+      <v-chip
+        v-if="extension.has_update"
+        class="update-chip"
+        size="small"
+        label
+        prepend-icon="mdi-arrow-up-circle-outline"
+        :title="updateLabel"
+        @click.stop="updateExtension"
+      >
+        {{ updateLabel }}
+      </v-chip>
+      <v-chip
+        v-if="astrbotVersionRequirement"
+        color="secondary"
+        variant="outlined"
+        size="small"
+        label
+      >
+        AstrBot: {{ astrbotVersionRequirement }}
+      </v-chip>
+    </template>
 
-        <v-tooltip location="top" :text="tm('card.actions.pluginConfig')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-cog"
-              size="small"
-              variant="tonal"
-              color="primary"
-              @click="configure"
-            ></v-btn>
-          </template>
-        </v-tooltip>
-
-        <v-tooltip v-if="hasPages" location="top" :text="tm('buttons.openView')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-application-brackets"
-              size="small"
-              variant="tonal"
-              color="primary"
-              :disabled="!extension.activated"
-              @click="openView"
-            ></v-btn>
-          </template>
-        </v-tooltip>
-
-        <v-tooltip location="top" :text="tm('card.actions.reloadPlugin')">
-          <template v-slot:activator="{ props: actionProps }">
-            <v-btn
-              v-bind="actionProps"
-              icon="mdi-refresh"
-              size="small"
-              variant="tonal"
-              color="primary"
-              @click="reloadExtension"
-            ></v-btn>
-          </template>
-        </v-tooltip>
-
-        <StyledMenu location="top end" offset="8">
-          <template #activator="{ props: menuProps }">
-            <v-btn
-              v-bind="menuProps"
-              icon="mdi-dots-horizontal"
-              size="small"
-              variant="tonal"
-              color="secondary"
-            ></v-btn>
-          </template>
-
-          <v-list-item class="styled-menu-item" prepend-icon="mdi-information" @click="viewHandlers">
-            <v-list-item-title>{{ tm("buttons.viewInfo") }}</v-list-item-title>
-          </v-list-item>
-
-          <v-list-item class="styled-menu-item" prepend-icon="mdi-update" @click="updateExtension">
-            <v-list-item-title>{{
-              extension.has_update
-                ? tm("card.actions.updateTo") + " " + extension.online_version
-                : tm("card.actions.reinstall")
-            }}</v-list-item-title>
-          </v-list-item>
-
-          <v-list-item class="styled-menu-item" prepend-icon="mdi-delete" @click="uninstallExtension">
-            <v-list-item-title class="text-error">{{ tm("card.actions.uninstallPlugin") }}</v-list-item-title>
-          </v-list-item>
-        </StyledMenu>
-      </template>
+    <template #actions>
+      <v-btn
+        v-if="pages.length"
+        icon="mdi-monitor-dashboard"
+        variant="text"
+        :disabled="!extension.activated"
+        :title="tm('buttons.openView')"
+        :aria-label="tm('buttons.openView')"
+        @click="emit('open-view', extension)"
+      />
+      <v-btn
+        icon="mdi-book-open-page-variant"
+        variant="text"
+        :title="tm('buttons.viewDocs')"
+        :aria-label="tm('buttons.viewDocs')"
+        @click="emit('view-readme', extension)"
+      />
+      <v-btn
+        v-if="extension.failed"
+        class="primary-action"
+        variant="flat"
+        prepend-icon="mdi-refresh"
+        @click="emit('reload', extension)"
+      >
+        {{ tm("buttons.reload") }}
+      </v-btn>
       <template v-else>
-        <v-btn color="primary" size="small" @click="viewReadme">
-          {{ tm("buttons.viewDocs") }}
+        <v-btn
+          icon="mdi-refresh"
+          variant="text"
+          :title="tm('card.actions.reloadPlugin')"
+          :aria-label="tm('card.actions.reloadPlugin')"
+          @click="emit('reload', extension)"
+        />
+        <v-btn
+          class="primary-action"
+          variant="flat"
+          @click="emit('configure', extension)"
+        >
+          {{ tm("buttons.configure") }}
         </v-btn>
       </template>
-    </v-card-actions>
-  </v-card>
+      <StyledMenu location="top end" offset="8">
+        <template #activator="{ props: menuProps }">
+          <v-btn
+            v-bind="menuProps"
+            icon="mdi-dots-horizontal"
+            size="small"
+            variant="text"
+            :aria-label="tm('buttons.actions')"
+            @click.stop
+          />
+        </template>
+        <v-list-item
+          v-if="!extension.failed"
+          class="styled-menu-item"
+          prepend-icon="mdi-information"
+          @click.stop="emit('view-handlers', extension)"
+        >
+          <v-list-item-title>{{ tm("buttons.viewInfo") }}</v-list-item-title>
+        </v-list-item>
+        <v-list-item
+          class="styled-menu-item"
+          prepend-icon="mdi-update"
+          @click.stop="updateExtension"
+        >
+          <v-list-item-title>
+            {{
+              extension.has_update
+                ? updateLabel
+                : tm("card.actions.reinstall")
+            }}
+          </v-list-item-title>
+        </v-list-item>
+        <v-list-item
+          class="styled-menu-item"
+          prepend-icon="mdi-delete"
+          :disabled="extension.failed && extension.reserved"
+          @click.stop="showUninstallDialog = true"
+        >
+          <v-list-item-title class="text-error">
+            {{ tm("card.actions.uninstallPlugin") }}
+          </v-list-item-title>
+        </v-list-item>
+      </StyledMenu>
+    </template>
+  </PluginCard>
 
-  <!-- 卸载确认对话框 -->
   <UninstallConfirmDialog
     v-model="showUninstallDialog"
-    @confirm="handleUninstallConfirm"
+    @confirm="confirmUninstall"
   />
 </template>
 
 <style scoped>
-.extension-card-text {
-  padding: 12px 14px 8px;
-  width: 100%;
+.update-chip {
+  color: #965015;
 }
 
-.extension-card {
-  cursor: pointer;
+.v-theme--PurpleThemeDark .update-chip {
+  color: rgb(var(--v-theme-warning));
 }
 
-.extension-image-container {
-  display: flex;
-  align-items: flex-start;
-  flex-shrink: 0;
-}
-
-.extension-logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 10px;
-  object-fit: cover;
-}
-
-.extension-content-row {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-
-.extension-meta-group {
-  flex: 1;
-  min-width: 0;
-}
-
-.extension-chip-group {
-  gap: 6px;
-}
-
-.extension-desc {
-  margin-top: 6px;
-  font-size: 90%;
-  display: -webkit-box;
-  line-clamp: 2;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.extension-title {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  flex: 1;
-  margin: 0;
-}
-
-.extension-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.extension-title__text {
-  min-width: 0;
+.update-chip :deep(.v-chip__content),
+.version,
+.load-error {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.extension-version {
-  color: rgba(var(--v-theme-on-surface), 0.48);
+.version:has(+ .update-chip) {
   flex-shrink: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
-  margin-left: 10px;
-  white-space: nowrap;
+  max-width: calc(100% - 60px);
 }
 
-.extension-system-chip {
-  flex-shrink: 0;
-  margin-left: 8px;
+.load-error {
+  font-size: 0.8125rem;
+  line-height: 21px;
 }
 
-.extension-switch-wrap {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
+.installed :deep(.v-switch .v-selection-control) {
+  min-height: 32px;
 }
 
-.extension-pin-btn {
-  flex-shrink: 0;
+.installed :deep(.v-switch__track) {
+  min-width: 42px;
+  height: 22px;
 }
 
-.extension-switch-wrap :deep(.v-switch) {
-  margin: 0;
+.installed :deep(.v-selection-control--dirty .v-switch__track) {
+  opacity: 1;
 }
 
-@media (max-width: 600px) {
-  .extension-content-row {
-    gap: 10px;
-  }
-
-  .extension-logo {
-    width: 52px;
-    height: 52px;
-  }
-}
-
-.extension-actions {
-  margin-top: auto;
-  gap: 6px;
-  justify-content: flex-end;
-  min-height: 42px;
-  padding: 0 12px 10px;
+.installed :deep(.v-switch__thumb) {
+  background: white;
+  width: 18px;
+  height: 18px;
+  transform: none;
 }
 </style>

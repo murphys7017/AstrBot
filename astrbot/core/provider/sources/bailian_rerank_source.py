@@ -197,7 +197,7 @@ class BailianRerankProvider(RerankProvider):
                     "Bailian rerank result parse failed: index=%s keys=%s error=%s",
                     idx,
                     sorted(result) if isinstance(result, dict) else [],
-                    e,
+                    type(e).__name__,
                 )
                 continue
 
@@ -253,10 +253,6 @@ class BailianRerankProvider(RerankProvider):
             # 构建请求载荷，如果top_n为None则返回所有重排序结果
             payload = self._build_payload(query, documents, top_n)
 
-            logger.debug(
-                f"百炼 Rerank 请求: query='{query[:50]}...', 文档数量={len(documents)}"
-            )
-
             # 发送请求
             async with self.client.post(self.base_url, json=payload) as response:
                 response.raise_for_status()
@@ -265,8 +261,6 @@ class BailianRerankProvider(RerankProvider):
                 # 解析结果并记录使用量
                 results = self._parse_results(response_data)
                 self._log_usage(response_data)
-
-                logger.debug(f"百炼 Rerank 成功返回 {len(results)} 个结果")
 
                 return results
 

@@ -230,6 +230,7 @@ class ProviderRequest:
         """将请求(prompt、image_urls 和 audio_urls)包装成统一消息格式。"""
         # 构建内容块列表
         content_blocks = []
+        image_data_url_cache: dict[str, str] = {}
 
         # 1. 用户原始发言（OpenAI 建议：用户发言在前）
         if self.prompt and self.prompt.strip():
@@ -253,7 +254,12 @@ class ProviderRequest:
         if self.image_urls:
             for image_url in self.image_urls:
                 try:
-                    image_data = (await materialize_image_ref(image_url)).to_data_url()
+                    image_data = image_data_url_cache.get(image_url)
+                    if image_data is None:
+                        image_data = (
+                            await materialize_image_ref(image_url)
+                        ).to_data_url()
+                        image_data_url_cache[image_url] = image_data
                 except ImageMaterializationError as exc:
                     logger.warning(
                         "Image preprocessing failed and will be ignored: error_type=%s",

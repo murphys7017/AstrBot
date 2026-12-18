@@ -61,6 +61,17 @@ def test_safe_error_redacts_provider_credentials():
     assert "api_key=secret-value" not in summary
 
 
+def test_redacts_bearer_tokens_with_embedded_equals():
+    message = safe_error(
+        "",
+        "api_key=Bearer first=secret&key=value\nBearer second=secret",
+    )
+
+    assert "first=secret" not in message
+    assert "second=secret" not in message
+    assert "Bearer [REDACTED]" in message
+
+
 def test_sanitize_control_chars_escapes_terminal_controls_and_newlines():
     assert sanitize_control_chars("bell\a\x1b[31m\r\nnext") == (
         "bell\\x07\\x1b[31m\\x0d\\x0anext"

@@ -49,10 +49,29 @@ async def sync_command_configs() -> None:
     """同步指令配置，清理过期配置。"""
     descriptors = _collect_descriptors(include_sub_commands=False)
     config_records = await db_helper.get_command_configs()
-    config_map = _bind_configs_to_descriptors(descriptors, config_records)
+    _bind_configs_to_descriptors(descriptors, config_records)
     live_handlers = {desc.handler_full_name for desc in descriptors}
 
-    stale_configs = [key for key in config_map if key not in live_handlers]
+    deferred_modules = {
+        module_path
+        for module_path, metadata in star_map.items()
+        if not metadata.activated and metadata.star_cls is None
+    }
+
+    def belongs_to_deferred_plugin(config: CommandConfig) -> bool:
+        module_path = config.module_path or ""
+        return any(
+            module_path == deferred
+            or module_path.startswith(f"{deferred}.")
+            for deferred in deferred_modules
+        )
+
+    stale_configs = [
+        config.handler_full_name
+        for config in config_records
+        if config.handler_full_name not in live_handlers
+        and not belongs_to_deferred_plugin(config)
+    ]
     if stale_configs:
         await db_helper.delete_command_configs(stale_configs)
 

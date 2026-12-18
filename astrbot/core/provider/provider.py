@@ -299,8 +299,9 @@ class Provider(AbstractProvider):
         return dicts
 
     async def test(self, timeout: float = 45.0) -> None:
+        # Health checks should fail fast instead of retrying a broken endpoint.
         await asyncio.wait_for(
-            self.text_chat(prompt="REPLY `PONG` ONLY"),
+            self.text_chat(prompt="REPLY `PONG` ONLY", request_max_retries=1),
             timeout=timeout,
         )
 

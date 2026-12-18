@@ -17,6 +17,7 @@ from astrbot.core.plugin_runtime import (
     plugin_owner_module_path,
     plugin_supports_runtime_target,
 )
+from astrbot.core.star.context import plugin_owner_scope
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 
@@ -183,12 +184,12 @@ async def call_event_hook(
             else None
         )
         handler_succeeded = False
+        plugin = star_map.get(owner_module_path)
+        plugin_name = (
+            plugin.name if plugin is not None else handler.handler_module_path
+        )
         try:
             assert inspect.iscoroutinefunction(handler.handler)
-            plugin = star_map.get(owner_module_path)
-            plugin_name = (
-                plugin.name if plugin is not None else handler.handler_module_path
-            )
             logger.debug(
                 f"hook({hook_type.name}) -> {plugin_name} - {handler.handler_name}",
             )
@@ -202,16 +203,20 @@ async def call_event_hook(
                     owner_module_path,
                 )
 
+            async def invoke_handler():
+                with plugin_owner_scope(owner_module_path):
+                    return await handler.handler(event, *args, **kwargs)
+
             if runtime is not None and owner_module_path:
                 executed = await runtime.run_foreground_call(
                     (owner_module_path,),
-                    lambda: handler.handler(event, *args, **kwargs),
+                    invoke_handler,
                     on_draining=on_draining,
                 )
                 if not executed:
                     continue
             else:
-                await handler.handler(event, *args, **kwargs)
+                await invoke_handler()
             handler_succeeded = True
         except Exception:
             logger.error(

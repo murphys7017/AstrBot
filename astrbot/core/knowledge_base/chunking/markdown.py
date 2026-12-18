@@ -219,7 +219,8 @@ class MarkdownChunker(BaseChunker):
         return final
 
     def _parse_sections(self, text: str) -> list[_Section]:
-        fenced_ranges = self._find_fenced_code_ranges(text)
+        fenced_ranges = iter(self._find_fenced_code_ranges(text))
+        fence = next(fenced_ranges, None)
         heading_pattern = re.compile(
             r"^(#{1," + str(self.max_heading_depth) + r"})(?!#)[ \t]*(.+)$",
             re.MULTILINE,
@@ -227,13 +228,16 @@ class MarkdownChunker(BaseChunker):
 
         headings = []
         for match in heading_pattern.finditer(text):
-            if self._is_in_fenced_block(match.start(), fenced_ranges):
+            start = match.start()
+            while fence is not None and fence[1] <= start:
+                fence = next(fenced_ranges, None)
+            if fence is not None and fence[0] <= start:
                 continue
             headings.append(
                 {
                     "level": len(match.group(1)),
                     "title": match.group(2).strip(),
-                    "start": match.start(),
+                    "start": start,
                     "end": match.end(),
                 }
             )
@@ -300,7 +304,3 @@ class MarkdownChunker(BaseChunker):
                 break
 
         return ranges
-
-    @staticmethod
-    def _is_in_fenced_block(pos: int, ranges: list[tuple[int, int]]) -> bool:
-        return any(start <= pos < end for start, end in ranges)

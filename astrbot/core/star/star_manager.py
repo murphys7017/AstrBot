@@ -207,7 +207,7 @@ class PluginManager:
             get_astrbot_path(), "astrbot", "builtin_stars"
         )
         """保留插件的路径。在 astrbot/builtin_stars 目录下"""
-        self.conf_schema_fname = "_conf_schema.json"
+        self.conf_schema_fname = "config.schema.json"
         self.logo_fname = "logo.png"
         """插件配置 Schema 文件名"""
         self._pm_lock = asyncio.Lock()
@@ -690,6 +690,13 @@ class PluginManager:
                 f"(line {exc.lineno}, column {exc.colno})"
             ) from exc
 
+    def _get_plugin_config_schema_path(self, plugin_dir: Path) -> Path | None:
+        schema_path = plugin_dir / self.conf_schema_fname
+        if schema_path.is_file():
+            return schema_path
+        legacy_schema_path = plugin_dir / "_conf_schema.json"
+        return legacy_schema_path if legacy_schema_path.is_file() else None
+
     @staticmethod
     def _normalize_plugin_dir_name(plugin_name: str) -> str:
         return plugin_name.strip()
@@ -1154,56 +1161,102 @@ class PluginManager:
                 if specified_dir_name and root_dir_name != specified_dir_name:
                     continue
 
-                logger.info("Loading plugin %s ...", root_dir_name)
-
-                # 尝试导入模块
-                try:
-                    module = await self._import_plugin_with_dependency_recovery(
-                        path=path,
-                        module_str=module_str,
-                        root_dir_name=root_dir_name,
-                        requirements_path=requirements_path,
-                        reserved=reserved,
-                    )
-                except Exception as e:
-                    error_trace = traceback.format_exc()
-                    logger.error(
-                        error_trace,
-                        extra={"plugin_name": root_dir_name},
-                    )
-                    logger.error(
-                        f"插件 {root_dir_name} 导入失败。原因：{e!s}",
-                        extra={"plugin_name": root_dir_name},
-                    )
-                    has_load_error = True
-                    self.failed_plugin_dict[root_dir_name] = (
-                        self._build_failed_plugin_record(
-                            root_dir_name=root_dir_name,
-                            plugin_dir_path=plugin_dir_path,
-                            reserved=reserved,
-                            error=e,
-                            error_trace=error_trace,
+                deferred_metadata = None
+                if path in inactivated_plugins:
+                    try:
+                        deferred_metadata = self._load_plugin_metadata(
+                            plugin_path=plugin_dir_path,
                         )
-                    )
-                    self._cleanup_plugin_state(root_dir_name, reserved)
-                    continue
+                    except Exception:
+                        # Legacy plugins without a manifest still need the normal
+                        # import path so their info() metadata can be discovered.
+                        deferred_metadata = None
 
-                # 检查 _conf_schema.json
+                if deferred_metadata is None:
+                    logger.info("Loading plugin %s ...", root_dir_name)
+
+                    # 尝试导入模块
+                    try:
+                        module = await self._import_plugin_with_dependency_recovery(
+                            path=path,
+                            module_str=module_str,
+                            root_dir_name=root_dir_name,
+                            requirements_path=requirements_path,
+                            reserved=reserved,
+                        )
+                    except Exception as e:
+                        error_trace = traceback.format_exc()
+                        logger.error(
+                            error_trace,
+                            extra={"plugin_name": root_dir_name},
+                        )
+                        logger.error(
+                            f"插件 {root_dir_name} 导入失败。原因：{e!s}",
+                            extra={"plugin_name": root_dir_name},
+                        )
+                        has_load_error = True
+                        self.failed_plugin_dict[root_dir_name] = (
+                            self._build_failed_plugin_record(
+                                root_dir_name=root_dir_name,
+                                plugin_dir_path=plugin_dir_path,
+                                reserved=reserved,
+                                error=e,
+                                error_trace=error_trace,
+                            )
+                        )
+                        self._cleanup_plugin_state(root_dir_name, reserved)
+                        continue
+                else:
+                    module = None
+                    if not ignore_version_check:
+                        is_valid, error_message = (
+                            self._validate_astrbot_version_specifier(
+                                deferred_metadata.astrbot_version,
+                            )
+                        )
+                        if not is_valid:
+                            raise PluginVersionIncompatibleError(
+                                error_message
+                                or "The plugin is not compatible with the current AstrBot version."
+                            )
+
                 plugin_config = None
-                plugin_schema_path = os.path.join(
-                    plugin_dir_path,
-                    self.conf_schema_fname,
+                plugin_schema_path = self._get_plugin_config_schema_path(
+                    Path(plugin_dir_path)
                 )
-                if os.path.exists(plugin_schema_path):
-                    # 加载插件配置
+                if plugin_schema_path is not None:
                     plugin_config = AstrBotConfig(
-                        config_path=os.path.join(
-                            self.plugin_config_path,
-                            f"{root_dir_name}_config.json",
+                        config_path=str(
+                            Path(self.plugin_config_path)
+                            / f"{root_dir_name}_config.json"
                         ),
-                        schema=self._load_plugin_config_schema(plugin_schema_path),
+                        schema=self._load_plugin_config_schema(
+                            str(plugin_schema_path)
+                        ),
                     )
                 logo_path = os.path.join(plugin_dir_path, self.logo_fname)
+
+                if deferred_metadata is not None:
+                    deferred_metadata.module_path = path
+                    deferred_metadata.root_dir_name = root_dir_name
+                    deferred_metadata.reserved = reserved
+                    deferred_metadata.config = plugin_config
+                    deferred_metadata.logo_path = (
+                        logo_path if os.path.exists(logo_path) else None
+                    )
+                    deferred_metadata.activated = False
+                    deferred_metadata.module = None
+                    deferred_metadata.star_cls = None
+                    previous = star_map.get(path)
+                    if previous is not None and previous in star_registry:
+                        star_registry.remove(previous)
+                    star_map[path] = deferred_metadata
+                    star_registry.append(deferred_metadata)
+                    logger.info(
+                        "Deferred import for disabled plugin %s; metadata loaded.",
+                        root_dir_name,
+                    )
+                    continue
 
                 if path in star_map:
                     # 通过 __init__subclass__ 注册插件

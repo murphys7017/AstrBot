@@ -153,23 +153,15 @@ class NvidiaRerankProvider(RerankProvider):
 
                     except Exception:
                         error_detail = await response.text()
-                        response_data = {"message": error_detail}
 
                     logger.error(
-                        "[NVIDIA Rerank] API error: status=%s response_keys=%s "
-                        "error_length=%s",
+                        "[NVIDIA Rerank] API error: status=%s error_length=%s",
                         response.status,
-                        sorted(response_data),
                         len(str(error_detail)),
                     )
                     raise Exception(f"HTTP {response.status} - {error_detail}")
 
                 response_data = await response.json()
-                logger.debug(
-                    "[NVIDIA Rerank] Completed: ranking_count=%s response_keys=%s",
-                    len(response_data.get("rankings", [])),
-                    sorted(response_data),
-                )
                 results = self._parse_results(response_data, top_n)
                 self._log_usage(response_data)
                 return results

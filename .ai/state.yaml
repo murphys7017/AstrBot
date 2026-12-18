@@ -1,3 +1,35 @@
+self_upstream_absorption_20261218:
+  date: '2026-12-18'
+  class: feature
+  risk: high
+  status: reviewed_batch_committed_continuing
+  scope: >-
+    Absorb the next selected set of official AstrBot master updates into the
+    local runtime and Dashboard architecture. Keep the official branch
+    unmerged and keep the ongoing Prompt optimization separate.
+  assumptions: >-
+    Rewrite upstream behavior where the local runtime boundary differs, while
+    preserving plugin compatibility and existing user changes.
+  progress: >-
+    Completed the next 20-update batch. The batch adds disabled-plugin
+    metadata-only loading, command-config preservation, config.schema.json
+    compatibility, plugin-scoped storage, owner-scope propagation through
+    lifecycle/output/platform/session callbacks, bounded platform shutdown,
+    provider and knowledge-base edge-case fixes, safer error redaction,
+    markdown and image-processing improvements, network-renderer close
+    protection, and the official-style Dashboard plugin card refactor.
+    Prompt/provider context compaction changes were reviewed and excluded.
+  validation: >-
+    Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
+    compileall, and git diff --check. Dashboard vue-tsc and production build
+    passed. The build retained only the existing mdi-platform and mdi-subset
+    icon scan warnings.
+  limitations: >-
+    ActiveEventRegistry stop-callback and platform-cleanup restructuring was
+    skipped because the local lifecycle model is not structurally compatible.
+    Full live plugin reload and platform restart acceptance remains pending.
+    Existing unrelated state entries and user data remain preserved.
+
 self_upstream_absorption_20261217:
   date: '2026-12-17'
   class: feature

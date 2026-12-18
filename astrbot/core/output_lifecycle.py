@@ -38,6 +38,7 @@ from astrbot.core.postprocess import dispatch_postprocess, get_postprocess_manag
 from astrbot.core.postprocess.types import PostProcessTrigger
 from astrbot.core.provider.entities import ProviderRequest
 from astrbot.core.runtime_config_projection import resolve_event_runtime_configuration
+from astrbot.core.star.context import plugin_owner_scope
 from astrbot.core.star.star import star_map
 from astrbot.core.star.star_handler import EventType, star_handlers_registry
 
@@ -180,14 +181,18 @@ class PreOutputProcessor:
                         owner_module_path,
                     )
 
+                async def invoke_handler():
+                    with plugin_owner_scope(owner_module_path):
+                        return await handler.handler(event)
+
                 if runtime is not None and owner_module_path:
                     await runtime.run_foreground_call(
                         (owner_module_path,),
-                        lambda: handler.handler(event),
+                        invoke_handler,
                         on_draining=on_draining,
                     )
                 else:
-                    await handler.handler(event)
+                    await invoke_handler()
                 if hook_skipped:
                     continue
                 result = event.get_result()

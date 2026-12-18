@@ -131,8 +131,11 @@ class NetworkRenderStrategy(RenderStrategy):
         self._session: aiohttp.ClientSession | None = None
         self._session_loop: asyncio.AbstractEventLoop | None = None
         self._endpoints_task: asyncio.Task | None = None
+        self._closing = False
 
     def _get_session(self) -> aiohttp.ClientSession:
+        if self._closing:
+            raise RuntimeError("NetworkRenderStrategy is closed")
         loop = asyncio.get_running_loop()
         if (
             self._session is not None
@@ -155,6 +158,7 @@ class NetworkRenderStrategy(RenderStrategy):
         return self._session
 
     async def close(self) -> None:
+        self._closing = True
         task, self._endpoints_task = self._endpoints_task, None
         if task is not None and not task.done():
             task.cancel()
@@ -164,6 +168,7 @@ class NetworkRenderStrategy(RenderStrategy):
             await session.close()
 
     async def initialize(self) -> None:
+        self._closing = False
         if self.BASE_RENDER_URL == ASTRBOT_T2I_DEFAULT_ENDPOINT:
             self._endpoints_task = asyncio.create_task(self.get_official_endpoints())
 

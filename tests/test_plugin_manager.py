@@ -5,14 +5,18 @@ import os
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
 
 from astrbot.core.agent.tool import FunctionTool
 from astrbot.core.provider.register import llm_tools
+from astrbot.core.star import command_management
 from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.base import Star
+from astrbot.core.star.context import plugin_owner_scope
+from astrbot.core.star.star import StarMetadata, star_map, star_registry
 from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
 from astrbot.core.star.star_manager import PluginDependencyInstallError, PluginManager
 from astrbot.core.utils.pip_installer import PipInstallError
@@ -49,6 +53,26 @@ def test_load_plugin_config_schema_reports_invalid_json(tmp_path: Path):
 
     with pytest.raises(ValueError, match="不是有效的 JSON"):
         PluginManager._load_plugin_config_schema(str(schema_path))
+
+
+@pytest.mark.parametrize(
+    ("filenames", "expected"),
+    [
+        (("_conf_schema.json",), "_conf_schema.json"),
+        (("config.schema.json",), "config.schema.json"),
+        (("config.schema.json", "_conf_schema.json"), "config.schema.json"),
+        ((), None),
+    ],
+)
+def test_plugin_config_schema_path_prefers_current_name(
+    plugin_manager_pm, tmp_path: Path, filenames, expected
+):
+    for filename in filenames:
+        (tmp_path / filename).write_text("{}", encoding="utf-8")
+
+    path = plugin_manager_pm._get_plugin_config_schema_path(tmp_path)
+
+    assert (path.name if path else None) == expected
 
 
 class MockStar:
@@ -120,6 +144,98 @@ async def test_plugin_termination_keeps_legacy_destructor_fallback(monkeypatch):
     await PluginManager._terminate_plugin(manager, metadata)
 
     assert calls == ["legacy"]
+
+
+@pytest.mark.asyncio
+async def test_disabled_plugin_loads_manifest_without_importing_code(
+    plugin_manager_pm, local_updator, monkeypatch
+):
+    """Disabled plugins remain visible without executing plugin module code."""
+    module_path = f"data.plugins.{TEST_PLUGIN_DIR}.main"
+    imported = False
+
+    async def fail_import(**_kwargs):
+        nonlocal imported
+        imported = True
+        raise AssertionError("disabled plugin code must not be imported")
+
+    async def global_get(key, default=None):
+        if key == "inactivated_plugins":
+            return [module_path]
+        return default
+
+    monkeypatch.setattr(star_manager_module.sp, "global_get", global_get)
+    monkeypatch.setattr(
+        plugin_manager_pm,
+        "_import_plugin_with_dependency_recovery",
+        fail_import,
+    )
+    monkeypatch.setattr(
+        star_manager_module,
+        "sync_command_configs",
+        AsyncMock(),
+    )
+    star_map.clear()
+    star_registry.clear()
+
+    success, error = await plugin_manager_pm.load(specified_dir_name=TEST_PLUGIN_DIR)
+
+    assert (success, error) == (True, None)
+    assert not imported
+    assert module_path not in __import__("sys").modules
+    metadata = star_map[module_path]
+    assert metadata.activated is False
+    assert metadata.star_cls is None
+    assert metadata.name == TEST_PLUGIN_NAME
+
+
+@pytest.mark.asyncio
+async def test_sync_command_configs_preserves_deferred_plugin_records(monkeypatch):
+    module_path = "data.plugins.deferred.main"
+    handler_name = f"{module_path}.run"
+    record = SimpleNamespace(
+        handler_full_name=handler_name,
+        module_path=module_path,
+    )
+    monkeypatch.setattr(command_management, "db_helper", SimpleNamespace(
+        get_command_configs=AsyncMock(return_value=[record]),
+        delete_command_configs=AsyncMock(),
+    ))
+    monkeypatch.setattr(command_management, "_collect_descriptors", lambda **_: [])
+    star_map.clear()
+    star_registry.clear()
+    star_map[module_path] = StarMetadata(
+        name="deferred",
+        author="author",
+        module_path=module_path,
+        activated=False,
+        star_cls=None,
+    )
+
+    await command_management.sync_command_configs()
+
+    command_management.db_helper.delete_command_configs.assert_not_awaited()
+
+
+def test_context_storage_uses_active_plugin_owner_scope():
+    module_path = "data.plugins.storage_plugin.main"
+    metadata = StarMetadata(
+        name="Storage Plugin",
+        author="Author",
+        module_path=module_path,
+    )
+    star_map.clear()
+    star_registry.clear()
+    star_map[module_path] = metadata
+    star_registry.append(metadata)
+
+    context = star_manager_module.Context.__new__(star_manager_module.Context)
+    with plugin_owner_scope(module_path):
+        storage = context.storage
+        assert storage._plugin_id == metadata.plugin_id
+
+    with pytest.raises(RuntimeError, match="plugin"):
+        _ = context.storage
 
 
 def test_remove_plugin_runtime_extensions_clears_all_plugin_registries():
