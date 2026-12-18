@@ -111,7 +111,7 @@ class PluginServiceRegistry:
             scope.owner = None
             self._scope.reset(token)
 
-    def _remove(self, owner: StarMetadata) -> None:
+    def _remove(self, owner: StarMetadata) -> tuple[asyncio.Task[None], ...]:
         removed: set[str] = set()
         for service_id, handle in list(self._services.items()):
             if handle.provider is owner:
@@ -123,7 +123,7 @@ class PluginServiceRegistry:
             if component.owner is owner and component.attached:
                 component.attached = False
                 detached.add(key)
-        self._schedule_components(removed, detached)
+        return self._schedule_components(removed, detached)
 
     def provide(self, *registrations: tuple[type, object]) -> None:
         """Stage protocol and implementation pairs during plugin initialization."""
@@ -215,18 +215,22 @@ class PluginServiceRegistry:
         self,
         changed: Collection[str],
         affected: Collection[int],
-    ) -> None:
+    ) -> tuple[asyncio.Task[None], ...]:
         if not changed and not affected:
-            return
+            return ()
+        tasks: list[asyncio.Task[None]] = []
         for key, component in self._components.items():
-            if (
-                key in affected
-                or any(service in changed for service in component.requirements.values())
-            ) and (component.task is None or component.task.done()):
+            if key not in affected and not any(
+                service in changed for service in component.requirements.values()
+            ):
+                continue
+            if component.task is None or component.task.done():
                 component.task = asyncio.create_task(
                     self._reconcile_component(component),
                     name=f"plugin-services:{component.owner.plugin_id}",
                 )
+            tasks.append(component.task)
+        return tuple(tasks)
 
     async def _reconcile_component(self, component: _AttachedComponent) -> None:
         while True:
@@ -277,17 +281,14 @@ class PluginServiceRegistry:
                         component.owner.plugin_id,
                     )
 
-    async def _drain_components(self) -> None:
+    async def _drain_components(
+        self,
+        tasks: Collection[asyncio.Task[None]],
+    ) -> None:
         current = asyncio.current_task()
-        tasks = [
-            component.task
-            for component in self._components.values()
-            if component.task is not None
-            and component.task is not current
-            and not component.attached
-        ]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        pending = [task for task in tasks if task is not current]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def require(
         self,

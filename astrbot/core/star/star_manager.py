@@ -2642,8 +2642,8 @@ class PluginManager:
         star_metadata.initialized = False
         service_registry = getattr(getattr(self, "context", None), "service", None)
         if service_registry is not None:
-            service_registry._remove(star_metadata)
-            await service_registry._drain_components()
+            affected_tasks = service_registry._remove(star_metadata)
+            await service_registry._drain_components(affected_tasks)
         if not star_metadata.activated:
             # 说明之前已经被禁用了
             logger.debug(f"插件 {star_metadata.name} 未被激活，不需要终止，跳过。")

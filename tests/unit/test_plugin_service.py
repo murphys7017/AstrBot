@@ -65,6 +65,9 @@ async def test_plugin_service_component_binds_and_rebinds():
     provider = _owner("Example", "provider")
     consumer = _owner("Example", "consumer")
     events: asyncio.Queue[tuple[str, str | None]] = asyncio.Queue()
+    lost_started = asyncio.Event()
+    allow_lost_to_finish = asyncio.Event()
+    lost_finished = asyncio.Event()
 
     @requires_services(
         [ServiceRequirement("_echo", provider.plugin_id, "echo")]
@@ -74,6 +77,9 @@ async def test_plugin_service_component_binds_and_rebinds():
             await events.put(("ready", await self._echo.echo("value")))
 
         async def on_services_lost(self):
+            lost_started.set()
+            await allow_lost_to_finish.wait()
+            lost_finished.set()
             await events.put(("lost", None))
 
     registry = PluginServiceRegistry()
@@ -94,5 +100,12 @@ async def test_plugin_service_component_binds_and_rebinds():
 
     assert await asyncio.wait_for(events.get(), 1) == ("ready", "value-one")
 
-    registry._remove(provider)
+    affected_tasks = registry._remove(provider)
+    await asyncio.wait_for(lost_started.wait(), 1)
+    drain_task = asyncio.create_task(registry._drain_components(affected_tasks))
+    await asyncio.sleep(0)
+    assert not drain_task.done()
+    allow_lost_to_finish.set()
+    await asyncio.wait_for(drain_task, 1)
+    assert lost_finished.is_set()
     assert await asyncio.wait_for(events.get(), 1) == ("lost", None)
