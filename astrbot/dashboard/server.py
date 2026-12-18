@@ -377,6 +377,13 @@ class AstrBotDashboard:
         username = self.config["dashboard"].get("username", "astrbot")
         generated_password = getattr(self.config, "_generated_dashboard_password", None)
         if not generated_password:
+            if self.config["dashboard"].get("password_change_required", False):
+                return (
+                    f"   ➜  用户名: {username}\n"
+                    "   ➜  初始密码已由其他进程消费，请使用 --reset-password 设置新密码\n"
+                    "      （例如：uv run main.py --reset-password 或 astrbot run --reset-password）\n"
+                    " ✨✨✨\n"
+                )
             return f"   ➜  默认用户名和密码: {username}\n ✨✨✨\n"
 
         credentials_display = (

@@ -117,6 +117,7 @@ function markIconFailed() {
 .sidebar-image-icon {
   flex: 0 0 auto;
   object-fit: contain;
+  border-radius: 10px;
 }
 
 </style>

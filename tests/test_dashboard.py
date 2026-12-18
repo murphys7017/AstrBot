@@ -430,6 +430,22 @@ async def test_auth_login_secure_cookie_override(
     assert "SameSite=Strict" in jwt_cookie_header
 
 
+def test_dashboard_credentials_hint_reset_when_initial_password_is_unavailable():
+    config = {
+        "dashboard": {
+            "username": "astrbot",
+            "password_change_required": True,
+        }
+    }
+
+    display = AstrBotDashboard._build_dashboard_credentials_display(
+        SimpleNamespace(config=config)
+    )
+
+    assert "astrbot" in display
+    assert "--reset-password" in display
+
+
 @pytest.mark.asyncio
 async def test_plugin_web_api_supports_dynamic_route(
     app: Quart,
