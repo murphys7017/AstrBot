@@ -42,6 +42,13 @@ const supportPlatforms = computed(() => {
     : [];
 });
 
+const tags = computed(() => {
+  const value = props.extension?.tags;
+  return Array.isArray(value)
+    ? value.filter((item) => typeof item === "string")
+    : [];
+});
+
 const pages = computed(() => {
   const value = Array.isArray(props.extension?.views)
     ? props.extension.views
@@ -140,6 +147,15 @@ const confirmUninstall = (options: {
     </template>
 
     <template #metadata>
+      <v-chip
+        v-for="tag in tags"
+        :key="tag"
+        :color="tag === 'danger' ? 'error' : 'primary'"
+        size="small"
+        label
+      >
+        {{ tag === "danger" ? tm("tags.danger") : tag }}
+      </v-chip>
       <span v-if="extension.version" class="version" :title="extension.version">
         {{ extension.version }}
       </span>
