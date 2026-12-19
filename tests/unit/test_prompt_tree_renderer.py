@@ -342,6 +342,7 @@ def test_minimax_prompt_renderer_separates_framework_state_from_user_content():
     framework_payload = json.loads(framework_message["content"][0]["text"])
     assert framework_payload["format"] == "astrbot_minimax_framework_state_v1"
     assert framework_payload["state"]["session"]["user_info"]["nickname"] == "Alice"
+    assert "datetime" not in framework_payload["state"].get("session", {})
     assert (
         framework_payload["state"]["runtime"]["personal_state"]["availability_state"]
         == "available"
@@ -366,6 +367,39 @@ def test_minimax_prompt_renderer_separates_framework_state_from_user_content():
             "input_schema": {"type": "object", "properties": {}},
         }
     ]
+
+
+def test_minimax_prompt_renderer_places_datetime_after_user_content():
+    pack = ContextPack(
+        slots={
+            "session.datetime": ContextSlot(
+                name="session.datetime",
+                value={
+                    "text": "2026-04-17 20:30 (CST)",
+                    "iso": "2026-04-17T20:30:00+08:00",
+                    "timezone": "Asia/Shanghai",
+                    "source": "config.timezone",
+                },
+                category="session",
+                source="test",
+            ),
+            "input.text": ContextSlot(
+                name="input.text",
+                value="Hello there",
+                category="input",
+                source="test",
+            ),
+        }
+    )
+
+    result = PromptRenderEngine(default_renderer=MiniMaxPromptRenderer()).render(pack)
+
+    final_message = result.messages[-1]
+    assert final_message["role"] == "user"
+    parts = final_message["content"]
+    assert parts[0]["text"] == "Hello there"
+    assert "2026-04-17 20:30 (CST)" in parts[-1]["text"]
+    assert len(result.messages) == 1
 
 
 def test_minimax_prompt_renderer_places_checkpoint_before_growing_history():
@@ -1841,6 +1875,15 @@ def test_render_engine_escapes_markup_text_in_system_and_structured_input():
                 {
                     "type": "text",
                     "text": (
+                        "<user_input>\n"
+                        "  <text>Need &lt;help&gt; &amp; support</text>\n"
+                        "  <quoted_text>Quoted &gt; raw &amp; text</quoted_text>\n"
+                        "</user_input>"
+                    ),
+                },
+                {
+                    "type": "text",
+                    "text": (
                         "<request_context>\n"
                         "  <session>\n"
                         "    <user_info>\n"
@@ -1850,15 +1893,6 @@ def test_render_engine_escapes_markup_text_in_system_and_structured_input():
                         "    </user_info>\n"
                         "  </session>\n"
                         "</request_context>"
-                    ),
-                },
-                {
-                    "type": "text",
-                    "text": (
-                        "<user_input>\n"
-                        "  <text>Need &lt;help&gt; &amp; support</text>\n"
-                        "  <quoted_text>Quoted &gt; raw &amp; text</quoted_text>\n"
-                        "</user_input>"
                     ),
                 },
             ],
@@ -1912,28 +1946,28 @@ def test_render_engine_includes_session_context_in_current_user_message():
             "content": [
                 {
                     "type": "text",
+                    "text": "<user_input>\n  <text>Hello there</text>\n</user_input>",
+                },
+                {
+                    "type": "text",
                     "text": (
                         "<request_context>\n"
                         "  <session>\n"
-                        "    <datetime>\n"
-                        "      <text>2026-04-17 20:30 (CST)</text>\n"
-                        "      <iso>2026-04-17T20:30:00+08:00</iso>\n"
-                        "      <timezone>Asia/Shanghai</timezone>\n"
-                        "      <source>config.timezone</source>\n"
-                        "    </datetime>\n"
                         "    <user_info>\n"
                         "      <nickname>Alice</nickname>\n"
                         "      <platform_name>qq</platform_name>\n"
                         "      <group_name>AstrBot Dev</group_name>\n"
                         "      <is_group>true</is_group>\n"
                         "    </user_info>\n"
+                        "    <datetime>\n"
+                        "      <text>2026-04-17 20:30 (CST)</text>\n"
+                        "      <iso>2026-04-17T20:30:00+08:00</iso>\n"
+                        "      <timezone>Asia/Shanghai</timezone>\n"
+                        "      <source>config.timezone</source>\n"
+                        "    </datetime>\n"
                         "  </session>\n"
                         "</request_context>"
                     ),
-                },
-                {
-                    "type": "text",
-                    "text": "<user_input>\n  <text>Hello there</text>\n</user_input>",
                 },
             ],
         }

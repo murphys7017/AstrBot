@@ -698,10 +698,7 @@ class PersonalPolicyAgent:
                 evaluated_at=gate_result.evaluated_at,
             ),
             observation_features=_observation_features_payload(gate_result),
-            session_datetime=_session_datetime_payload(
-                gate_result.evaluated_at,
-                gate_settings,
-            ),
+            session_datetime={},
             session_info=_session_info_payload(batch),
         )
         pack = await PromptContextBuilder(
@@ -789,40 +786,23 @@ class PersonalPolicyAgent:
         state_payload = {
             "attention_state": state.attention_state.value,
             "availability_state": state.availability_state.value,
-            "last_user_activity_at": state.last_user_activity_at,
-            "last_expression_at": state.last_expression_at,
-            "reply_cooldown_until": state.reply_cooldown_until,
-            "no_action_cooldown_until": state.no_action_cooldown_until,
-            "mute_until": state.mute_until,
-            "usage_day": state.usage_day,
-            "daily_policy_calls": state.daily_policy_calls,
-            "daily_proactive_outputs": state.daily_proactive_outputs,
             "muted": gate_settings.muted,
             "quiet_hours": gate_settings.is_quiet_hours(time.time()),
         }
         body_reaction_payload = {
-            "source_turn_id": source_context.source_turn_id,
             "user_text": source_context.user_text,
             "assistant_text": source_context.assistant_text,
             "recent_context": [
                 {"role": item.role, "content": item.content}
                 for item in source_context.recent_context
             ],
-            "sender_id": source_context.sender_id,
             "sender_name": source_context.sender_name,
         }
         session = MessageSession.from_str(source_context.source_umo)
         session_info = {
-            "user_id": source_context.sender_id or None,
             "nickname": source_context.sender_name or None,
             "role": "conversation_participant",
             "platform_name": event.get_platform_name(),
-            "umo": source_context.source_umo,
-            "group_id": (
-                session.session_id
-                if session.message_type is MessageType.GROUP_MESSAGE
-                else None
-            ),
             "group_name": None,
             "is_group": session.message_type is MessageType.GROUP_MESSAGE,
             "conversation_scope": (
@@ -833,10 +813,7 @@ class PersonalPolicyAgent:
         }
         collector = RuntimeContextCollector(
             personal_state=state_payload,
-            session_datetime=_session_datetime_payload(
-                time.time(),
-                gate_settings,
-            ),
+            session_datetime={},
             session_info=session_info,
             body_reaction_context=body_reaction_payload,
         )
@@ -1069,24 +1046,10 @@ def _personal_state_payload(
     state: PersonalStateSnapshot,
     gate_result: ObservationGateResult,
 ) -> dict[str, Any]:
-    features = gate_result.features
+    del gate_result
     return {
         "attention_state": state.attention_state.value,
         "availability_state": state.availability_state.value,
-        "last_observation_at": state.last_observation_at,
-        "last_user_activity_at": state.last_user_activity_at,
-        "last_expression_at": state.last_expression_at,
-        "seconds_since_user_activity": features.seconds_since_user_activity,
-        "seconds_since_last_expression": features.seconds_since_last_expression,
-        "reply_cooldown_until": state.reply_cooldown_until,
-        "no_action_cooldown_until": state.no_action_cooldown_until,
-        "mute_until": state.mute_until,
-        "pending_observation_count": state.pending_observation_count,
-        "usage_day": state.usage_day,
-        "daily_policy_calls": state.daily_policy_calls,
-        "daily_proactive_outputs": state.daily_proactive_outputs,
-        "last_gate_reason": state.last_gate_reason,
-        "last_policy_action": state.last_policy_action,
     }
 
 
@@ -1099,17 +1062,8 @@ def _observation_features_payload(
         "is_follow_up_candidate": features.is_follow_up_candidate,
         "message_count": features.message_count,
         "participant_count": features.participant_count,
-        "echo_count": features.echo_count,
         "activity_density": features.activity_density,
-        "seconds_since_user_activity": features.seconds_since_user_activity,
-        "seconds_since_last_expression": features.seconds_since_last_expression,
         "has_pending_commitment": features.has_pending_commitment,
-        "is_runtime_busy": features.is_runtime_busy,
-        "is_quiet_hours": features.is_quiet_hours,
-        "is_muted": features.is_muted,
-        "policy_budget_available": features.policy_budget_available,
-        "output_budget_available": features.output_budget_available,
-        "target_available": features.target_available,
     }
 
 
@@ -1118,32 +1072,65 @@ def _observation_batch_payload(
     *,
     evaluated_at: float,
 ) -> dict[str, Any]:
-    return project_observation_batch(batch, evaluated_at=evaluated_at)
-
-
-def _session_datetime_payload(
-    evaluated_at: float,
-    settings: ObservationGateSettings,
-) -> dict[str, str]:
-    value = settings.local_datetime(evaluated_at)
+    del evaluated_at
+    projection = project_observation_batch(batch)
     return {
-        "text": value.strftime("%Y-%m-%d %H:%M (%Z)"),
-        "iso": value.isoformat(timespec="seconds"),
-        "timezone": settings.timezone_name or str(value.tzinfo or "local"),
-        "source": "personal_runtime_gate",
+        "truncated": projection["truncated"],
+        "observations": [
+            {
+                "kind": observation["kind"],
+                "source": observation["source"],
+                "payload": _strip_policy_internal_fields(observation["payload"]),
+            }
+            for observation in projection["observations"]
+        ],
     }
+
+
+_POLICY_INTERNAL_FIELDS = frozenset(
+    {
+        "account_id",
+        "bot_id",
+        "batch_id",
+        "correlation_id",
+        "conversation_id",
+        "event_id",
+        "group_id",
+        "message_id",
+        "observation_id",
+        "platform_id",
+        "platform_message_id",
+        "request_id",
+        "sender_id",
+        "session_id",
+        "source_turn_id",
+        "trace_id",
+        "turn_id",
+        "umo",
+        "user_id",
+    }
+)
+
+
+def _strip_policy_internal_fields(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _strip_policy_internal_fields(item)
+            for key, item in value.items()
+            if str(key) not in _POLICY_INTERNAL_FIELDS
+        }
+    if isinstance(value, list):
+        return [_strip_policy_internal_fields(item) for item in value]
+    return value
 
 
 def _session_info_payload(batch: ObservationBatch) -> dict[str, Any]:
     target = batch.observations[-1].target_session
     is_group = target.message_type is MessageType.GROUP_MESSAGE
     return {
-        "user_id": None if is_group else target.session_id,
         "nickname": None,
         "role": "target_audience",
         "platform_name": target.platform_name,
-        "umo": target.unified_msg_origin,
-        "group_id": target.group_id,
         "group_name": target.group_name,
         "is_group": is_group,
         "conversation_scope": "group_multi_user" if is_group else "private_single_user",

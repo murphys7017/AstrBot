@@ -24,6 +24,38 @@ self_upstream_absorption_20261218:
     scrollable Dashboard plugin-market category filters, and versioned plugin
     dependencies adapted to the local loader, reload, update, and lifecycle
     paths. The official branch remains unmerged.
+    A follow-up audit of 20 recent official updates found no additional behavior
+    that needs code changes in this checkout. Candidates were already
+    implemented locally, overlapped the separate Prompt work, or depended on
+    runtime/UI structures absent from this checkout. The delegated subagent
+    hook update is also already satisfied because its tool-loop call uses the
+    default empty hooks.
+    Refreshed upstream/master successfully to 83886cf0032abc0644aa45dbfb27515d11af2f67;
+    the user-provided read-only checkout at 7164625377d7bb2f0386048b08461b68862fea55
+    is an ancestor, 13 commits behind. Adapted shared safe relative-link and
+    image URL resolution for the Dashboard's existing README and plugin-detail
+    Markdown renderers, preserving their current renderer, sanitizer, streaming,
+    and code-copy behavior. Rechecked recent Cron, provider lifecycle, plugin
+    card, JWT, schema, queue, and mobile-navigation candidates; these were
+    already implemented, partially covered, or structurally incompatible.
+    Adapted the remaining official Dashboard market-card redesign into the
+    existing shared PluginCard architecture, including responsive layout,
+    author/repository links, compact statistics, install compatibility states,
+    and keyboard activation that ignores nested controls. Committed as
+    6a8cb2ff2 and follow-up fix 4ced5704f.
+    Adapted official typed plugin services to the local plugin-owner lifecycle:
+    async Protocol contracts, provider handles, component dependency binding,
+    and handle invalidation on unload. Committed as 88fcc6bb8. A subsequent
+    audit verified that official subagent hook suppression is already achieved
+    locally because delegated handoffs use Context.tool_loop_agent without
+    passing hooks, while main-agent hooks are injected through run_agent.
+    OpenAI cut-off stream handling and canonical image data URL reuse are also
+    already present. Review caught that provider unload scheduled on_services_lost
+    without awaiting it; the manager now drains service component callbacks
+    before continuing termination, committed as 88061b251. The latest
+    config.schema.json preference, disabled-plugin deferred import, and queued
+    follow-up mode were also confirmed present locally. upstream/master remains
+    at 83886cf0032abc0644aa45dbfb27515d11af2f67.
   validation: >-
     Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
     compileall, and git diff --check. Dashboard vue-tsc and production build
@@ -33,9 +65,25 @@ self_upstream_absorption_20261218:
     combined legacy Personal Runtime suites retain 29 failures from existing
     config defaults and incomplete test fixtures. Builds retain the existing
     mdi-platform and mdi-subset icon scan warnings.
+    Markdown URL boundary tests passed (2); Dashboard vue-tsc and production
+    build passed. Prettier check passed before unrelated formatter-only churn
+    was removed from existing Vue files. Existing icon scan warnings remain.
+    The market-card adaptation passed Dashboard vue-tsc, production build,
+    focused Prettier checks, and git diff --check. Standalone ESLint could not
+    run because this checkout has no discoverable ESLint configuration.
+    Typed service tests and plugin termination compatibility tests passed
+    together (4); after adding unload draining, the same 4 focused tests passed
+    again. Changed Python files passed Ruff, compileall, and diff checks. The full plugin manager module
+    still reports 6 failures outside these focused paths, involving existing
+    test fixtures and reload/update assumptions.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.
+    All 20 reviewed updates were already covered, overlapped Prompt work, or
+    did not fit the local architecture; no duplicate changes were added.
+    Current follow-up absorption remains ongoing; the typed service adaptation
+    is committed, while .ai/state.yaml remains intentionally outside code
+    commits.
     Full live plugin reload and platform restart acceptance remains pending.
     Existing unrelated state entries and user data remain preserved.
 

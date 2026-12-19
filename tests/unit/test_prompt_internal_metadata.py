@@ -8,6 +8,7 @@ from astrbot.core.interaction.observation import (
     RuntimeObservationTarget,
 )
 from astrbot.core.interaction.observation_inbox import ObservationBatch
+from astrbot.core.interaction.personal_policy import _observation_batch_payload
 from astrbot.core.interaction.runtime_context_projection import (
     project_observation_batch,
 )
@@ -108,6 +109,44 @@ def test_policy_wire_omits_framework_ids_but_keeps_business_payload(renderer):
     assert "Meeting starts soon" in wire
     assert "trust" in wire
     assert pack == original
+
+
+def test_personal_policy_batch_projection_drops_volatile_times_and_ids():
+    observation = RuntimeObservation(
+        kind="notification",
+        source="calendar",
+        occurred_at=100,
+        expires_at=200,
+        observation_id="internal-observation",
+        correlation_id="internal-correlation",
+        target_session=RuntimeObservationTarget(
+            platform_id="internal-platform",
+            platform_name="webchat",
+            message_type=MessageType.FRIEND_MESSAGE,
+            session_id="internal-session",
+        ),
+        payload={
+            "session_id": "business-session",
+            "message_id": "business-message",
+            "text": "Meeting starts soon",
+        },
+    )
+    batch = ObservationBatch.create(
+        runtime_key=None,
+        opened_at=100,
+        closed_at=101,
+        observations=[observation],
+    )
+
+    wire = json.dumps(_observation_batch_payload(batch, evaluated_at=150))
+
+    assert "100" not in wire
+    assert "101" not in wire
+    assert "200" not in wire
+    assert "internal-" not in wire
+    assert "business-session" not in wire
+    assert "business-message" not in wire
+    assert "Meeting starts soon" in wire
 
 
 @pytest.mark.parametrize("renderer", [MiniMaxPromptRenderer, DeepSeekPromptRenderer])

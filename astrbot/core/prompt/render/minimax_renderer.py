@@ -152,12 +152,12 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
         state: dict[str, Any] = {}
 
         session_node = self._find_tag_path(prompt_tree, "system/session")
-        session_payload = (
-            self._node_to_json_value(prompt_tree, session_node)
-            if session_node is not None
-            else None
-        )
-        if session_payload is not None:
+        session_payload = None
+        if session_node is not None:
+            session_payload = self._node_to_json_value(prompt_tree, session_node)
+            if isinstance(session_payload, dict):
+                session_payload.pop("datetime", None)
+        if session_payload:
             state["session"] = session_payload
 
         for context_path in self.CONTEXT_MESSAGE_PATHS:
@@ -262,6 +262,13 @@ class MiniMaxPromptRenderer(BasePromptRenderer):
             user_input_node.meta.get("explicit_content_parts", [])
         )
         content_parts.extend(explicit_content_parts)
+
+        datetime_node = self._find_tag_path(prompt_tree, "system/session/datetime")
+        datetime_lines = self._compile_datetime_lines(prompt_tree, datetime_node)
+        if datetime_lines:
+            content_parts.append(
+                self._build_text_content_part("\n".join(datetime_lines))
+            )
 
         if not content_parts:
             return None

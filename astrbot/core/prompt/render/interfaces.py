@@ -1049,19 +1049,7 @@ class BasePromptRenderer:
                 (
                     "attention_state",
                     "availability_state",
-                    "last_observation_at",
-                    "last_user_activity_at",
-                    "last_expression_at",
-                    "seconds_since_user_activity",
-                    "seconds_since_last_expression",
-                    "reply_cooldown_until",
-                    "no_action_cooldown_until",
-                    "mute_until",
                     "pending_observation_count",
-                    "daily_policy_calls",
-                    "daily_proactive_outputs",
-                    "last_gate_reason",
-                    "last_policy_action",
                 ),
             ),
             (
@@ -1072,17 +1060,8 @@ class BasePromptRenderer:
                     "is_follow_up_candidate",
                     "message_count",
                     "participant_count",
-                    "echo_count",
                     "activity_density",
-                    "seconds_since_user_activity",
-                    "seconds_since_last_expression",
                     "has_pending_commitment",
-                    "is_runtime_busy",
-                    "is_quiet_hours",
-                    "is_muted",
-                    "policy_budget_available",
-                    "output_budget_available",
-                    "target_available",
                 ),
             ),
             (
@@ -1106,7 +1085,6 @@ class BasePromptRenderer:
                     "user_text",
                     "assistant_text",
                     "recent_context",
-                    "sender_id",
                     "sender_name",
                 ),
             ),
@@ -1466,8 +1444,6 @@ class BasePromptRenderer:
         ):
             return {"role": "user", "content": current_text}
 
-        if request_context_text:
-            content_parts.append(self._build_text_content_part(request_context_text))
         if acknowledgement_text:
             content_parts.append(self._build_text_content_part(acknowledgement_text))
         if visible_reply_material_text:
@@ -1508,6 +1484,8 @@ class BasePromptRenderer:
         content_parts.extend(quoted_image_parts)
         content_parts.extend(attachment_image_parts)
         content_parts.extend(explicit_media_parts)
+        if request_context_text:
+            content_parts.append(self._build_text_content_part(request_context_text))
 
         if not content_parts:
             fallback_content = self._render_subtree_text(
@@ -2002,8 +1980,8 @@ class BasePromptRenderer:
             return None
 
         lines = ["<request_context>", "  <session>"]
-        lines.extend(datetime_lines)
         lines.extend(user_info_lines)
+        lines.extend(datetime_lines)
         lines.append("  </session>")
         lines.append("</request_context>")
         return "\n".join(lines)
