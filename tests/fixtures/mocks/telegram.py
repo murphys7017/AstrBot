@@ -13,6 +13,14 @@ class MockTelegramNetworkError(Exception):
     """Mock telegram.error.NetworkError used in tests."""
 
 
+class MockTelegramRetryAfter(Exception):
+    """Mock telegram.error.RetryAfter used in tests."""
+
+    def __init__(self, retry_after=0):
+        super().__init__(f"retry after {retry_after}")
+        self.retry_after = retry_after
+
+
 class MockTelegramForbidden(Exception):
     """Mock telegram.error.Forbidden used in tests."""
 
@@ -43,6 +51,7 @@ def create_mock_telegram_modules():
     mock_telegram.error.Forbidden = MockTelegramForbidden
     mock_telegram.error.InvalidToken = MockTelegramInvalidToken
     mock_telegram.error.NetworkError = MockTelegramNetworkError
+    mock_telegram.error.RetryAfter = MockTelegramRetryAfter
     mock_telegram.ReactionTypeCustomEmoji = MagicMock
     mock_telegram.ReactionTypeEmoji = MagicMock
 

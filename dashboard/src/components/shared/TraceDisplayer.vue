@@ -1,6 +1,9 @@
 <script setup>
 import axios from 'axios';
 import { EventSourcePolyfill } from 'event-source-polyfill';
+import { useModuleI18n } from '@/i18n/composables';
+
+const { tm } = useModuleI18n('features/trace');
 </script>
 
 <template>
@@ -59,7 +62,9 @@ import { EventSourcePolyfill } from 'event-source-polyfill';
           </div>
         </div>
       </div>
-      <div v-if="events.length === 0" class="trace-empty">No trace data yet.</div>
+      <div v-if="events.length === 0" class="trace-empty" role="status">
+        {{ tm('empty') }}
+      </div>
     </div>
   </div>
 </template>
@@ -356,7 +361,7 @@ export default {
 
 .trace-row {
   display: grid;
-  grid-template-columns: 200px 100px 300px 90px 180px 140px 200px 1fr;
+  grid-template-columns: 150px 110px minmax(180px, 1fr) 140px minmax(180px, 1.5fr) auto;
   gap: 12px;
 }
 
@@ -440,11 +445,75 @@ export default {
 
 @media (max-width: 1200px) {
   .trace-row {
-    grid-template-columns: 140px 160px 300px 70px 140px 180px 1fr;
+    grid-template-columns: 130px 100px minmax(150px, 1fr) 120px minmax(160px, 1.5fr) auto;
+  }
+
+}
+
+@media (max-width: 760px) {
+  .trace-header {
+    display: none;
+  }
+
+  .trace-event {
+    grid-template-areas:
+      "span time"
+      "umo umo"
+      "sender sender"
+      "outline outline"
+      "controls controls";
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+
+  .trace-cell.time {
+    grid-area: time;
+  }
+
+  .trace-cell.span {
+    grid-area: span;
+  }
+
+  .trace-cell.umo {
+    grid-area: umo;
+  }
+
+  .trace-cell.sender {
+    grid-area: sender;
+  }
+
+  .trace-cell.outline {
+    grid-area: outline;
   }
 
   .trace-cell.fields {
-    grid-column: 1 / -1;
+    grid-area: controls;
+  }
+
+  .trace-cell {
+    min-width: 0;
+  }
+
+  .trace-cell.umo,
+  .trace-cell.sender,
+  .trace-cell.outline {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .event-controls {
+    justify-content: flex-start;
+  }
+
+  .trace-record {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 8px 0;
+  }
+
+  .trace-record-fields {
+    max-width: 100%;
+    overflow-x: auto;
   }
 }
 

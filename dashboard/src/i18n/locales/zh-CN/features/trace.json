@@ -6,5 +6,6 @@
   },
   "hint": "当前仅记录部分 AstrBot 主 Agent 的模型调用路径，后续会不断完善。",
   "recording": "记录中",
-  "paused": "已暂停"
+  "paused": "已暂停",
+  "empty": "暂无追踪数据。"
 }

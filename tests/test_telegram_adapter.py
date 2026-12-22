@@ -15,6 +15,7 @@ from tests.fixtures.helpers import (
 from tests.fixtures.mocks.telegram import (
     MockTelegramBuilder,
     MockTelegramNetworkError,
+    MockTelegramRetryAfter,
     create_mock_telegram_modules,
 )
 
@@ -516,6 +517,64 @@ async def test_telegram_group_stream_splits_long_delta_before_sending():
     assert all(length <= TelegramPlatformEvent.MAX_MESSAGE_LENGTH for length in sent_lengths)
     assert all(length <= TelegramPlatformEvent.MAX_MESSAGE_LENGTH for length in edited_lengths)
     assert sum(sent_lengths) + sum(edited_lengths) >= len(text)
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_retries_rate_limited_message_edits():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    MessageChain = _load_telegram_module(
+        "astrbot.core.platform.sources.telegram.tg_event"
+    ).MessageChain
+    client = MagicMock()
+    client.send_message = AsyncMock(return_value=MagicMock(message_id=1))
+    client.edit_message_text = AsyncMock(
+        side_effect=[MockTelegramRetryAfter(0), None]
+    )
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+
+    async def chunks():
+        yield MessageChain().message("first")
+        await asyncio.sleep(0.61)
+        yield MessageChain().message(" update")
+
+    await event._send_streaming_edit(
+        "123456",
+        None,
+        {"chat_id": "123456"},
+        chunks(),
+    )
+
+    assert client.edit_message_text.await_count == 2
+    assert client.edit_message_text.await_args.kwargs["text"] == "first update"
+
+
+@pytest.mark.asyncio
+async def test_telegram_group_stream_does_not_crash_after_failed_initial_send():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    MessageChain = _load_telegram_module(
+        "astrbot.core.platform.sources.telegram.tg_event"
+    ).MessageChain
+    client = MagicMock()
+    client.send_message = AsyncMock(
+        side_effect=MockTelegramNetworkError("connection dropped")
+    )
+    client.edit_message_text = AsyncMock()
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+
+    async def chunks():
+        yield MessageChain().message("reply")
+
+    await event._send_streaming_edit(
+        "123456",
+        None,
+        {"chat_id": "123456"},
+        chunks(),
+    )
+
+    client.send_message.assert_awaited_once()
+    client.edit_message_text.assert_not_awaited()
 
 
 @pytest.mark.asyncio

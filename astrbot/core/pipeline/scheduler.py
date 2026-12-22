@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import aclosing, nullcontext
 from time import perf_counter
@@ -20,6 +21,8 @@ from .runtime_config import (
 )
 from .stage import registered_stages
 from .stage_order import STAGES_ORDER
+
+_VISIBLE_TURN_CLOSE_TIMEOUT = 2.0
 
 
 class PipelineScheduler:
@@ -137,6 +140,23 @@ class PipelineScheduler:
             logger.debug("pipeline 执行完毕。")
             completed = True
         finally:
+            if (
+                event.requires_visible_turn_completion()
+                and not event.get_extra("_visible_turn_completion_sent", False)
+            ):
+                try:
+                    async with asyncio.timeout(_VISIBLE_TURN_CLOSE_TIMEOUT):
+                        await asyncio.shield(event.complete_visible_turn())
+                except TimeoutError:
+                    logger.warning(
+                        "Timed out while closing visible turn for %s.",
+                        event.unified_msg_origin,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed to close visible turn for %s.",
+                        event.unified_msg_origin,
+                    )
             pipeline_duration_ms = (perf_counter() - pipeline_started_at) * 1000
             event.cleanup_temporary_local_files()
             active_event_registry.unregister(event)

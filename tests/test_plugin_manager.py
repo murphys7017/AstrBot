@@ -17,7 +17,11 @@ from astrbot.core.star import star_manager as star_manager_module
 from astrbot.core.star.base import Star
 from astrbot.core.star.context import plugin_owner_scope
 from astrbot.core.star.star import StarMetadata, star_map, star_registry
-from astrbot.core.star.star_handler import EventType, StarHandlerMetadata
+from astrbot.core.star.star_handler import (
+    EventType,
+    StarHandlerMetadata,
+    StarHandlerRegistry,
+)
 from astrbot.core.star.star_manager import PluginDependencyInstallError, PluginManager
 from astrbot.core.utils.pip_installer import PipInstallError
 from astrbot.core.utils.requirements_utils import MissingRequirementsPlan
@@ -27,6 +31,32 @@ from astrbot.core.utils.requirements_utils import MissingRequirementsPlan
 TEST_PLUGIN_NAME = "helloworld"
 TEST_PLUGIN_REPO = "https://github.com/AstrBotDevs/astrbot_plugin_helloworld"
 TEST_PLUGIN_DIR = "helloworld"
+
+
+def test_star_handler_registry_preserves_priority_and_tie_order():
+    registry = StarHandlerRegistry()
+    handlers = [
+        StarHandlerMetadata(
+            event_type=EventType.AdapterMessageEvent,
+            handler_full_name=f"plugin_{name}",
+            handler_name=name,
+            handler_module_path="plugin",
+            handler=lambda: None,
+            event_filters=[],
+            extras_configs={"priority": priority},
+        )
+        for name, priority in (("first", 0), ("high", 10), ("second", 0), ("middle", 5))
+    ]
+
+    for handler in handlers:
+        registry.append(handler)
+
+    assert [handler.handler_name for handler in registry] == [
+        "high",
+        "middle",
+        "first",
+        "second",
+    ]
 
 
 def test_load_plugin_config_schema_accepts_utf8_bom(tmp_path: Path):

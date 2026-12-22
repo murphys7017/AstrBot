@@ -2,12 +2,13 @@ import asyncio
 import os
 import re
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any, cast
 
 import telegramify_markdown
 from telegram import ReactionTypeCustomEmoji, ReactionTypeEmoji
 from telegram.constants import ChatAction
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import ExtBot
 
 from astrbot import logger
@@ -655,6 +656,22 @@ class TelegramPlatformEvent(AstrMessageEvent):
         last_chat_action_time = 0  # 上次发送 chat action 的时间
         chat_action_interval = 0.5  # chat action 的节流间隔 (秒)
 
+        async def request_with_retry(request, *, retry_network: bool = False):
+            for attempt in range(3):
+                try:
+                    return await request()
+                except RetryAfter as exc:
+                    if attempt == 2:
+                        raise
+                    wait = exc.retry_after
+                    await asyncio.sleep(
+                        wait.total_seconds() if isinstance(wait, timedelta) else wait
+                    )
+                except NetworkError:
+                    if not retry_network or attempt == 2:
+                        raise
+                    await asyncio.sleep(0.5 * (2**attempt))
+
         # 发送初始 typing 状态
         await self._ensure_typing(user_name, message_thread_id)
         last_chat_action_time = asyncio.get_running_loop().time()
@@ -671,10 +688,13 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 # 分割符
                 if message_id:
                     try:
-                        await self.client.edit_message_text(
-                            text=delta,
-                            chat_id=payload["chat_id"],
-                            message_id=message_id,
+                        await request_with_retry(
+                            lambda: self.client.edit_message_text(
+                                text=delta,
+                                chat_id=payload["chat_id"],
+                                message_id=message_id,
+                            ),
+                            retry_network=True,
                         )
                     except Exception as e:
                         logger.warning(f"编辑消息失败(streaming-break): {e!s}")
@@ -690,10 +710,13 @@ class TelegramPlatformEvent(AstrMessageEvent):
                 chunk = self._split_message(delta)[0]
                 if message_id is not None:
                     try:
-                        await self.client.edit_message_text(
-                            text=chunk,
-                            chat_id=payload["chat_id"],
-                            message_id=message_id,
+                        await request_with_retry(
+                            lambda: self.client.edit_message_text(
+                                text=chunk,
+                                chat_id=payload["chat_id"],
+                                message_id=message_id,
+                            ),
+                            retry_network=True,
                         )
                     except Exception as e:
                         logger.warning(f"编辑消息失败(streaming-split): {e!s}")
@@ -732,33 +755,43 @@ class TelegramPlatformEvent(AstrMessageEvent):
                     await self._ensure_typing(user_name, message_thread_id)
                     last_chat_action_time = current_time
                 try:
-                    msg = await self.client.send_message(
-                        text=delta, **cast(Any, payload)
+                    msg = await request_with_retry(
+                        lambda: self.client.send_message(
+                            text=delta, **cast(Any, payload)
+                        )
                     )
                     current_content = delta
                 except Exception as e:
                     logger.warning(f"发送消息失败(streaming): {e!s}")
-                message_id = msg.message_id
-                last_edit_time = asyncio.get_running_loop().time()
+                    message_id = None
+                else:
+                    message_id = msg.message_id
+                    last_edit_time = asyncio.get_running_loop().time()
 
         try:
-            if delta and current_content != delta:
+            if message_id is not None and delta and current_content != delta:
                 try:
                     markdown_text = telegramify_markdown.markdownify(
                         delta,
                     )
-                    await self.client.edit_message_text(
-                        text=markdown_text,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
-                        parse_mode="MarkdownV2",
+                    await request_with_retry(
+                        lambda: self.client.edit_message_text(
+                            text=markdown_text,
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                            parse_mode="MarkdownV2",
+                        ),
+                        retry_network=True,
                     )
                 except Exception as e:
                     logger.warning(f"Markdown转换失败，使用普通文本: {e!s}")
-                    await self.client.edit_message_text(
-                        text=delta,
-                        chat_id=payload["chat_id"],
-                        message_id=message_id,
+                    await request_with_retry(
+                        lambda: self.client.edit_message_text(
+                            text=delta,
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                        ),
+                        retry_network=True,
                     )
         except Exception as e:
             logger.warning(f"编辑消息失败(streaming): {e!s}")

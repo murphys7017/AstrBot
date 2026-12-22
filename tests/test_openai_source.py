@@ -710,6 +710,31 @@ async def test_text_chat_returns_success_on_last_recovery_attempt(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_context_overflow_with_429_text_does_not_rotate_api_key():
+    provider = _make_provider({"key": ["first-key", "second-key"]})
+    messages = [
+        {"role": "user", "content": "earlier input"},
+        {"role": "assistant", "content": "earlier response"},
+        {"role": "user", "content": "latest input"},
+    ]
+    state = _make_recovery_state(provider, {"messages": messages})
+    chosen_key = state.chosen_key
+    original_count = len(messages)
+
+    try:
+        state = await provider._handle_api_error(
+            RuntimeError("maximum context length exceeded (429 tokens)"),
+            state,
+        )
+    finally:
+        await provider.terminate()
+
+    assert state.last_recovery_reason == "context_truncated"
+    assert state.chosen_key == chosen_key
+    assert len(state.context_query) < original_count
+
+
+@pytest.mark.asyncio
 async def test_json_output_test_native_mode_sets_response_format_and_does_not_retry(
     monkeypatch,
 ):

@@ -120,6 +120,7 @@ async def test_scheduler_preserves_selected_turn_configuration_projection():
     scheduler.ctx = SimpleNamespace(
         astrbot_config={"provider_settings": {"enable": True}},
         astrbot_config_id="default",
+        plugin_execution_runtime=None,
     )
     scheduler.stages = []
 
@@ -127,6 +128,26 @@ async def test_scheduler_preserves_selected_turn_configuration_projection():
 
     assert event.get_extra("_astrbot_config") == selected_config
     assert event.get_extra("_astrbot_config_id") == "selected"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_closes_visible_turn_when_pipeline_fails():
+    event = _event()
+    event.requires_visible_turn_completion.return_value = True
+    event.complete_visible_turn = AsyncMock()
+    scheduler = PipelineScheduler.__new__(PipelineScheduler)
+    scheduler.ctx = SimpleNamespace(
+        astrbot_config={},
+        astrbot_config_id="default",
+        plugin_execution_runtime=None,
+    )
+    scheduler.stages = []
+    scheduler._process_stages = AsyncMock(side_effect=RuntimeError("stage failed"))
+
+    with pytest.raises(RuntimeError, match="stage failed"):
+        await scheduler.execute(event)
+
+    event.complete_visible_turn.assert_awaited_once()
 
 
 @pytest.mark.asyncio
