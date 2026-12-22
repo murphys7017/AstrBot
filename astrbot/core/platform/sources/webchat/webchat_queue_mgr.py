@@ -148,10 +148,36 @@ class WebChatQueueMgr:
                     continue
                 try:
                     await self._listener_callback(data)
-                except Exception as e:
-                    logger.error(
-                        f"Error processing message from conversation {conversation_id}: {e}"
+                except Exception as exc:
+                    logger.exception(
+                        "WebChat preprocessing failed for %s", conversation_id
                     )
+                    payload = data[2] if len(data) > 2 else None
+                    request_id = (
+                        payload.get("message_id") if isinstance(payload, dict) else None
+                    )
+                    if (
+                        not request_id
+                        or (back_queue := self.back_queues.get(request_id)) is None
+                    ):
+                        continue
+                    code = "messageProcessingFailed"
+                    message = "Message processing failed. Check the AstrBot logs and try again."
+                    if str(exc) == "ffmpeg not found":
+                        code = "ffmpegNotFound"
+                        message = "Audio processing failed: install FFmpeg and ensure it is in PATH."
+                    for frame_type, frame_data in (
+                        ("error", {"code": code, "message": message}),
+                        ("end", ""),
+                    ):
+                        await back_queue.put(
+                            {
+                                "type": frame_type,
+                                "data": frame_data,
+                                "streaming": False,
+                                "message_id": request_id,
+                            }
+                        )
             except asyncio.CancelledError:
                 break
             finally:

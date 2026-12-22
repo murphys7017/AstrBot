@@ -18,27 +18,23 @@ const pickResponseMessage = (responseData) => {
   return "";
 };
 
+const cleanMessage = (value) => {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return INVALID_ERROR_STRINGS.has(trimmed) ? "" : trimmed;
+};
+
 export const resolveErrorMessage = (err, fallbackMessage = "") => {
-  if (typeof err === "string") {
-    return err.trim() || fallbackMessage;
-  }
-  if (typeof err === "number" || typeof err === "boolean") {
-    return String(err);
-  }
-
+  if (typeof err === "string") return cleanMessage(err) || fallbackMessage;
+  if (typeof err === "number" || typeof err === "boolean") return fallbackMessage;
   const fromResponse =
-    pickResponseMessage(err?.response?.data) ||
-    (typeof err?.response?.statusText === "string"
-      ? err.response.statusText.trim()
-      : "");
-  const fromError =
-    typeof err?.message === "string" ? err.message.trim() : "";
-
-  let fromString = "";
-  if (typeof err?.toString === "function") {
-    const value = err.toString().trim();
-    fromString = INVALID_ERROR_STRINGS.has(value) ? "" : value;
+    cleanMessage(pickResponseMessage(err?.response?.data)) ||
+    cleanMessage(err?.response?.statusText);
+  const fromError = cleanMessage(err?.message);
+  if (fromResponse || fromError) return fromResponse || fromError;
+  try {
+    return cleanMessage(err?.toString?.()) || fallbackMessage;
+  } catch {
+    return fallbackMessage;
   }
-
-  return fromResponse || fromError || fromString || fallbackMessage;
 };

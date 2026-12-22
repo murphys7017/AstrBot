@@ -883,6 +883,7 @@ class WeixinOCAdapter(Platform):
                 user_id,
             )
             return False
+        client_id = uuid.uuid4().hex
         payload = await self.client.request_json(
             "POST",
             "ilink/bot/sendmessage",
@@ -891,7 +892,7 @@ class WeixinOCAdapter(Platform):
                 "msg": {
                     "from_user_id": "",
                     "to_user_id": user_id,
-                    "client_id": uuid.uuid4().hex,
+                    "client_id": client_id,
                     "message_type": 2,
                     "message_state": 2,
                     "context_token": context_token,
@@ -909,6 +910,7 @@ class WeixinOCAdapter(Platform):
                 self._format_api_error(payload),
             )
             return False
+        message_id = str(payload.get("message_id") or payload.get("msg_id") or "").strip()
         resolved_cache_components = (
             list(cache_components)
             if cache_components is not None
@@ -918,7 +920,7 @@ class WeixinOCAdapter(Platform):
         sent_at_ms = time.time_ns() // 1_000_000
         self._cache_recent_message(
             user_id,
-            message_id=uuid.uuid4().hex,
+            message_id=message_id or client_id,
             sender_id=sender_id,
             sender_nickname=sender_id,
             timestamp=sent_at_ms // 1000,
@@ -1027,14 +1029,15 @@ class WeixinOCAdapter(Platform):
             )
             return False
 
+        text_sent = True
         if text:
-            await self._send_items_to_session(
+            text_sent = await self._send_items_to_session(
                 user_id,
                 [self._build_plain_text_item(text)],
                 cache_components=[Plain(text)],
                 cache_message_str=text,
             )
-        return await self._send_items_to_session(
+        media_sent = await self._send_items_to_session(
             user_id,
             [media_item],
             cache_components=[segment],
@@ -1043,6 +1046,7 @@ class WeixinOCAdapter(Platform):
                 include_ref_text=False,
             ),
         )
+        return text_sent and media_sent
 
     async def _start_login_session(self) -> OpenClawLoginSession:
         registration = await request_weixin_oc_login_qr(self.config)
@@ -1767,6 +1771,9 @@ class WeixinOCAdapter(Platform):
         finally:
             await self._cleanup_typing_tasks()
             await self.client.close()
+
+    def get_client(self) -> WeixinOCClient:
+        return self.client
 
     async def terminate(self) -> None:
         self._shutdown_event.set()

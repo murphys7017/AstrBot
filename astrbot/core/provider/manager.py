@@ -497,6 +497,10 @@ class ProviderManager:
                 from .sources.openai_tts_api_source import (
                     ProviderOpenAITTSAPI as ProviderOpenAITTSAPI,
                 )
+            case "stepfun_tts_api":
+                from .sources.stepfun_tts_api_source import (
+                    ProviderStepFunTTSAPI as ProviderStepFunTTSAPI,
+                )
             case "mimo_tts_api":
                 from .sources.mimo_tts_api_source import (
                     ProviderMiMoTTSAPI as ProviderMiMoTTSAPI,
@@ -548,6 +552,10 @@ class ProviderManager:
             case "openai_embedding":
                 from .sources.openai_embedding_source import (
                     OpenAIEmbeddingProvider as OpenAIEmbeddingProvider,
+                )
+            case "volcengine_embedding":
+                from .sources.volcengine_embedding_source import (
+                    VolcengineEmbeddingProvider as VolcengineEmbeddingProvider,
                 )
             case "gemini_embedding":
                 from .sources.gemini_embedding_source import (

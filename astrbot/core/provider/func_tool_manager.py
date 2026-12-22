@@ -727,6 +727,10 @@ class FunctionToolManager:
             try:
                 await mcp_client.connect_to_server(cfg, name)
                 await mcp_client.list_tools_and_save()
+                registered_tools = [
+                    MCPTool(mcp_tool=tool, mcp_client=mcp_client, mcp_server_name=name)
+                    for tool in mcp_client.tools
+                ]
             except asyncio.CancelledError:
                 logger.debug(f"MCP client {name} task was cancelled")
                 try:
@@ -754,13 +758,7 @@ class FunctionToolManager:
                 if not (isinstance(f, MCPTool) and f.mcp_server_name == name)
             ]
 
-            for tool in mcp_client.tools:
-                func_tool = MCPTool(
-                    mcp_tool=tool,
-                    mcp_client=mcp_client,
-                    mcp_server_name=name,
-                )
-                self.func_list.append(func_tool)
+            self.func_list.extend(registered_tools)
 
             tool_names = [tool.name for tool in mcp_client.tools]
             logger.info(f"Connected to MCP server {name}, Tools: {tool_names}")

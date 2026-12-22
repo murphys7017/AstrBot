@@ -133,6 +133,12 @@ class EventBus:
                     logger.error(
                         f"PipelineScheduler not found for id: {conf_id}, event ignored."
                     )
+                    if callable(record_trace):
+                        record_trace(
+                            "pipeline_complete",
+                            status="failed",
+                            error="No pipeline scheduler for the selected profile.",
+                        )
                     continue
                 task = asyncio.create_task(scheduler.execute(event))
                 self._pending_tasks.add(task)

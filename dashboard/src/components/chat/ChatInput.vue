@@ -520,7 +520,6 @@ function openImagePreview(url: string) {
 
 function closeImagePreview() {
   imagePreview.visible = false;
-  imagePreview.url = "";
 }
 
 const localPrompt = computed({

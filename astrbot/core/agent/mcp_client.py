@@ -6,9 +6,11 @@ import re
 import sys
 from contextlib import AsyncExitStack
 from datetime import timedelta
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PureWindowsPath
 from typing import Any, Generic
 
+from packaging.version import Version
 from tenacity import (
     before_sleep_log,
     retry,
@@ -469,6 +471,15 @@ class MCPClient:
             mcp_server_config (dict): Configuration for the MCP server. See https://modelcontextprotocol.io/quickstart/server
 
         """
+        try:
+            sdk_version = version("mcp")
+        except PackageNotFoundError:
+            sdk_version = None
+        if sdk_version is not None and Version(sdk_version).major >= 2:
+            raise RuntimeError(
+                f"Unsupported MCP SDK version {sdk_version}; AstrBot requires MCP 1.x."
+            )
+
         # Store config for reconnection
         self._mcp_server_config = mcp_server_config
         self._server_name = name

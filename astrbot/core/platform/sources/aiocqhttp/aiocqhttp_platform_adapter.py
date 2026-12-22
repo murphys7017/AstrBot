@@ -447,6 +447,8 @@ class AiocqhttpAdapter(Platform):
                         at_parts.append(f" @{nickname}({target_qq}) ")
 
                 message_str += "".join(at_parts)
+            elif t == "inline_keyboard":
+                logger.debug("Ignoring unsupported OneBot segment: %s", t)
             elif t == "markdown":
                 for m in m_group:
                     text = m["data"].get("markdown") or m["data"].get("content", "")

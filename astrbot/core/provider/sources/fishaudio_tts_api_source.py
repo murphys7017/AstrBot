@@ -1,6 +1,6 @@
 import os
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 import ormsgpack
 from httpx import AsyncClient
@@ -53,6 +53,17 @@ class ProviderFishAudioTTSAPI(TTSProvider):
         self.chosen_api_key: str = provider_config.get("api_key", "")
         self.reference_id: str = provider_config.get("fishaudio-tts-reference-id", "")
         self.character: str = provider_config.get("fishaudio-tts-character", "可莉")
+        audio_format = (
+            str(provider_config.get("fishaudio-tts-format") or "wav").strip().lower()
+        )
+        self.audio_format: Literal["wav", "mp3"] = (
+            "mp3" if audio_format == "mp3" else "wav"
+        )
+        bitrate = str(provider_config.get("fishaudio-tts-mp3-bitrate") or "128").strip()
+        self.mp3_bitrate = cast(
+            Literal[64, 128, 192],
+            int(bitrate) if bitrate in {"64", "128", "192"} else 128,
+        )
         self.api_base: str = provider_config.get(
             "api_base",
             "https://api.fish-audio.cn/v1",
@@ -69,7 +80,7 @@ class ProviderFishAudioTTSAPI(TTSProvider):
             "Authorization": f"Bearer {self.chosen_api_key}",
         }
         # FishAudio expects the model in an HTTP header, not the request body.
-        self.set_model(provider_config.get("model", "s2-pro"))
+        self.set_model(provider_config.get("model", "s3-pro"))
         self.headers["model"] = self.get_model()
 
     async def _get_reference_id_by_character(self, character: str) -> str | None:
@@ -140,14 +151,16 @@ class ProviderFishAudioTTSAPI(TTSProvider):
 
         return ServeTTSRequest(
             text=text,
-            format="wav",
+            format=self.audio_format,
+            mp3_bitrate=self.mp3_bitrate,
             reference_id=reference_id,
         )
 
     async def get_audio(self, text: str) -> str:
         temp_dir = get_astrbot_temp_path()
+        os.makedirs(temp_dir, exist_ok=True)
         path = os.path.join(
-            temp_dir, f"fishaudio_tts_api_{generate_timestamp_id()}.wav"
+            temp_dir, f"fishaudio_tts_api_{generate_timestamp_id()}.{self.audio_format}"
         )
         self.headers["content-type"] = "application/msgpack"
         request = await self._generate_request(text)

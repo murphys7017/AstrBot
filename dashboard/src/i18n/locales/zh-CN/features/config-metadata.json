@@ -2700,6 +2700,9 @@
       "embedding_api_base": {
         "description": "API Base URL"
       },
+      "volcengine_embedding": {
+        "hint": "火山引擎 Embedding，默认地址为 https://ark.cn-beijing.volces.com/api/v3。Agent Plan 为 https://ark.cn-beijing.volces.com/api/plan/v3。"
+      },
       "openai_embedding": {
         "hint": "如果测试不通过，可以尝试添加 /v1 在末尾以兼容部分 OpenAI API 版本。"
       },
@@ -2902,6 +2905,9 @@
         "description": "超时时间",
         "hint": "超时时间，单位为秒。"
       },
+      "stepfun-tts-voice": {
+        "description": "音色 ID"
+      },
       "openai-tts-voice": {
         "description": "voice",
         "hint": "OpenAI TTS 的声音。OpenAI 默认支持：'alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'"
@@ -2957,6 +2963,14 @@
       "fishaudio-tts-reference-id": {
         "description": "reference_id",
         "hint": "fishaudio TTS 的参考模型ID（可选）。如果填入此字段，将直接使用模型ID而不通过角色名称查询。例如：626bb6d3f3364c9cbc3aa6a67300a664。更多模型请访问：https://fish.audio/zh-CN/discovery，进入模型详情界面后可复制模型ID"
+      },
+      "fishaudio-tts-format": {
+        "description": "音频格式",
+        "hint": "FishAudio TTS 返回的音频格式。默认 wav 保持兼容；长语音场景推荐选择 mp3 以显著减小音频体积并降低传输开销。"
+      },
+      "fishaudio-tts-mp3-bitrate": {
+        "description": "MP3 码率 (kbps)",
+        "hint": "仅当音频格式选择 mp3 时生效，可选 64 / 128 / 192 kbps，默认 128。"
       },
       "whisper_hint": {
         "description": "本地部署 Whisper 模型须知",

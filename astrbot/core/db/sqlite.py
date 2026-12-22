@@ -45,6 +45,7 @@ def _escape_like(value: str) -> str:
 
 def _webchat_session_title_match(keyword: str):
     """Match a WebChat conversation by its platform-session display name."""
+    suffix = literal("!").concat(col(PlatformSession.session_id))
     return (
         select(1)
         .where(col(PlatformSession.platform_id) == "webchat")
@@ -54,11 +55,7 @@ def _webchat_session_title_match(keyword: str):
             )
         )
         .where(col(ConversationV2.platform_id) == "webchat")
-        .where(
-            col(ConversationV2.user_id).like(
-                literal("%!").concat(col(PlatformSession.session_id)),
-            )
-        )
+        .where(func.substr(col(ConversationV2.user_id), -func.length(suffix)) == suffix)
         .exists()
     )
 
@@ -74,12 +71,6 @@ class SQLiteDatabase(BaseDatabase):
         """Initialize the database by creating tables if they do not exist."""
         async with self.engine.begin() as conn:
             await conn.run_sync(SQLModel.metadata.create_all)
-            await conn.execute(text("PRAGMA journal_mode=WAL"))
-            await conn.execute(text("PRAGMA busy_timeout=30000"))
-            await conn.execute(text("PRAGMA synchronous=NORMAL"))
-            await conn.execute(text("PRAGMA cache_size=20000"))
-            await conn.execute(text("PRAGMA temp_store=MEMORY"))
-            await conn.execute(text("PRAGMA mmap_size=134217728"))
             # 确保 personas 表有 folder_id、sort_order、skills 列（前向兼容）
             await self._ensure_persona_folder_columns(conn)
             await self._ensure_persona_skills_column(conn)
@@ -276,21 +267,44 @@ class SQLiteDatabase(BaseDatabase):
             return count if count is not None else 0
 
     async def get_platform_stats(self, offset_sec: int = 86400) -> list[PlatformStat]:
-        """Get platform statistics within the specified offset in seconds and group by platform_id."""
+        """Sum counts per platform, taking other fields from its latest row."""
         async with self.get_db() as session:
             session: AsyncSession
-            now = datetime.now()
-            start_time = now - timedelta(seconds=offset_sec)
-            result = await session.execute(
-                text("""
-                SELECT * FROM platform_stats
-                WHERE timestamp >= :start_time
-                GROUP BY platform_id
-                ORDER BY timestamp DESC
-                """),
-                {"start_time": start_time},
+            start_time = datetime.now() - timedelta(seconds=offset_sec)
+            platform_id = col(PlatformStat.platform_id)
+            timestamp = col(PlatformStat.timestamp)
+            row_id = col(PlatformStat.id)
+            stats = (
+                select(
+                    row_id,
+                    timestamp,
+                    platform_id,
+                    col(PlatformStat.platform_type),
+                    func.sum(col(PlatformStat.count))
+                    .over(partition_by=platform_id)
+                    .label("count"),
+                    func.row_number()
+                    .over(
+                        partition_by=platform_id,
+                        order_by=(timestamp.desc(), row_id.desc()),
+                    )
+                    .label("rank"),
+                )
+                .where(timestamp >= start_time)
+                .subquery()
             )
-            return list(result.scalars().all())
+            result = await session.execute(
+                select(
+                    stats.c.id,
+                    stats.c.timestamp,
+                    stats.c.platform_id,
+                    stats.c.platform_type,
+                    stats.c.count,
+                )
+                .where(stats.c.rank == 1)
+                .order_by(stats.c.timestamp.desc(), stats.c.id.desc())
+            )
+            return [PlatformStat(**row._mapping) for row in result]
 
     async def get_platform_stats_history(
         self,

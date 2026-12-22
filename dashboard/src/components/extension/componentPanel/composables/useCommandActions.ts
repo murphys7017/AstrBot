@@ -3,6 +3,7 @@
  */
 import { reactive } from 'vue';
 import axios from 'axios';
+import { resolveErrorMessage } from '@/utils/errorUtils';
 import type { CommandItem, RenameDialogState, DetailsDialogState, TypeInfo, StatusInfo } from '../types';
 
 export function useCommandActions(
@@ -44,7 +45,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     }
   };
 
@@ -79,7 +80,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     } finally {
       renameDialog.loading = false;
     }
@@ -181,7 +182,7 @@ export function useCommandActions(
         toast(res.data.message || errorMessage, 'error');
       }
     } catch (err: any) {
-      toast(err?.message || errorMessage, 'error');
+      toast(resolveErrorMessage(err, errorMessage), 'error');
     }
   };
 
