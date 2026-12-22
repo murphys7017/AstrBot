@@ -1,11 +1,13 @@
 import copy
 import json
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
+from functools import lru_cache
 from typing import Any, Generic
 
 import jsonschema
 import mcp
 from deprecated import deprecated
+from jsonschema.exceptions import best_match
 from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass
 from pydantic.fields import FieldInfo
@@ -23,6 +25,26 @@ VALID_TOOL_TARGETS = frozenset(
     {TOOL_TARGET_CORE, TOOL_TARGET_PERSONAL_EXPRESSION}
 )
 DEFAULT_TOOL_TARGETS = frozenset({TOOL_TARGET_CORE})
+
+
+_PARAMETERS_VALIDATOR = jsonschema.Draft202012Validator(
+    jsonschema.Draft202012Validator.META_SCHEMA
+)
+
+
+def _plain_json(value: object) -> bool:
+    """Return whether a value can be cached as an exact JSON snapshot."""
+    if type(value) is dict:
+        return all(type(key) is str and _plain_json(item) for key, item in value.items())
+    if type(value) is list:
+        return all(map(_plain_json, value))
+    return type(value) in (str, int, float, bool, type(None))
+
+
+@lru_cache(maxsize=1024)
+def _valid_parameters(encoded: bytes) -> bool:
+    """Validate a small immutable JSON Schema snapshot."""
+    return _PARAMETERS_VALIDATOR.is_valid(json.loads(encoded))
 
 
 def normalize_tool_targets(value: Iterable[str] | str | None = None) -> frozenset[str]:
@@ -107,9 +129,22 @@ class ToolSchema:
 
     @model_validator(mode="after")
     def validate_parameters(self) -> "ToolSchema":
-        jsonschema.validate(
-            self.parameters, jsonschema.Draft202012Validator.META_SCHEMA
-        )
+        try:
+            if _plain_json(self.parameters):
+                encoded = json.dumps(
+                    self.parameters,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                if len(encoded) <= 4096 and _valid_parameters(encoded):
+                    return self
+        except (ValueError, RecursionError, OverflowError):
+            pass
+
+        error = best_match(_PARAMETERS_VALIDATOR.iter_errors(self.parameters))
+        if error is not None:
+            raise error
         return self
 
 

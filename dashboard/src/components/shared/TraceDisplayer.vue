@@ -63,7 +63,9 @@ const { tm } = useModuleI18n('features/trace');
         </div>
       </div>
       <div v-if="events.length === 0" class="trace-empty" role="status">
-        {{ tm('empty') }}
+        <v-icon size="28" aria-hidden="true">mdi-timeline-clock-outline</v-icon>
+        <strong>{{ tm('empty') }}</strong>
+        <p>{{ tm('hint') }}</p>
       </div>
     </div>
   </div>
@@ -438,9 +440,21 @@ export default {
 }
 
 .trace-empty {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  justify-content: center;
+  min-height: 180px;
   padding: 24px;
   text-align: center;
   color: rgba(var(--v-theme-on-surface), 0.62);
+}
+
+.trace-empty p {
+  margin: 0;
+  max-width: 32rem;
+  line-height: 1.6;
 }
 
 @media (max-width: 1200px) {
