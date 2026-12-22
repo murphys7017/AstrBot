@@ -481,6 +481,44 @@ async def test_telegram_final_segment_splits_long_plaintext_when_markdown_fails(
 
 
 @pytest.mark.asyncio
+async def test_telegram_group_stream_splits_long_delta_before_sending():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    MessageChain = _load_telegram_module(
+        "astrbot.core.platform.sources.telegram.tg_event"
+    ).MessageChain
+    client = MagicMock()
+    client.send_message = AsyncMock(
+        side_effect=[
+            MagicMock(message_id=1),
+            MagicMock(message_id=2),
+            MagicMock(message_id=3),
+        ]
+    )
+    client.edit_message_text = AsyncMock()
+    event = TelegramPlatformEvent("msg", MagicMock(), MagicMock(), "session", client)
+    event._ensure_typing = AsyncMock()
+    text = "C" * (TelegramPlatformEvent.MAX_MESSAGE_LENGTH * 2 + 808)
+
+    async def chunks():
+        yield MessageChain().message(text)
+
+    await event._send_streaming_edit(
+        "123456",
+        None,
+        {"chat_id": "123456"},
+        chunks(),
+    )
+
+    sent_lengths = [len(call.kwargs["text"]) for call in client.send_message.await_args_list]
+    edited_lengths = [
+        len(call.kwargs["text"]) for call in client.edit_message_text.await_args_list
+    ]
+    assert all(length <= TelegramPlatformEvent.MAX_MESSAGE_LENGTH for length in sent_lengths)
+    assert all(length <= TelegramPlatformEvent.MAX_MESSAGE_LENGTH for length in edited_lengths)
+    assert sum(sent_lengths) + sum(edited_lengths) >= len(text)
+
+
+@pytest.mark.asyncio
 async def test_telegram_polling_error_requests_rebuild_after_threshold():
     TelegramPlatformAdapter = _load_telegram_adapter()
     adapter = TelegramPlatformAdapter(

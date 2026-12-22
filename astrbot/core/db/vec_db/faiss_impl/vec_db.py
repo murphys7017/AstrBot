@@ -193,17 +193,20 @@ class FaissVecDB(BaseVecDB):
     async def retrieve(
         self,
         query: str,
-        k: int = 5,
+        top_k: int | None = None,
         fetch_k: int = 20,
         rerank: bool = False,
         metadata_filters: dict | None = None,
         query_embedding: list[float] | None = None,
+        *,
+        k: int | None = None,
     ) -> list[Result]:
         """搜索最相似的文档。
 
         Args:
             query (str): 查询文本
-            k (int): 返回的最相似文档的数量
+            top_k: 返回的最相似文档的数量
+            k: top_k 的兼容别名
             fetch_k (int): 在根据 metadata 过滤前从 FAISS 中获取的数量
             rerank (bool): 是否使用重排序。这需要在实例化时提供 rerank_provider, 如果未提供并且 rerank 为 True, 不会抛出异常。
             metadata_filters (dict): 元数据过滤器
@@ -213,6 +216,10 @@ class FaissVecDB(BaseVecDB):
             List[Result]: 查询结果
 
         """
+        if top_k is not None and k is not None:
+            raise TypeError("Specify only one of top_k and k")
+        top_k = top_k if top_k is not None else k if k is not None else 5
+
         embedding = (
             query_embedding
             if query_embedding is not None
@@ -220,7 +227,7 @@ class FaissVecDB(BaseVecDB):
         )
         scores, indices = await self.embedding_storage.search(
             vector=np.array([embedding]).astype("float32"),
-            k=fetch_k if metadata_filters else k,
+            k=fetch_k if metadata_filters else top_k,
         )
         if len(indices[0]) == 0 or indices[0][0] == -1:
             return []
@@ -245,7 +252,7 @@ class FaissVecDB(BaseVecDB):
             score = scores[0][i]
             result_docs.append(Result(similarity=float(score), data=fetch_doc))
 
-        top_k_results = result_docs[:k]
+        top_k_results = result_docs[:top_k]
 
         if rerank and self.rerank_provider:
             documents = [doc.data["text"] for doc in top_k_results]
@@ -262,17 +269,18 @@ class FaissVecDB(BaseVecDB):
 
         return top_k_results
 
-    async def delete(self, doc_id: str) -> None:
+    async def delete(self, doc_id: str) -> bool:
         """删除一条文档块（chunk）"""
         # 获得对应的 int id
         result = await self.document_storage.get_document_by_doc_id(doc_id)
         int_id = result["id"] if result else None
         if int_id is None:
-            return
+            return False
 
         # 使用 DocumentStorage 的删除方法
         await self.document_storage.delete_document_by_doc_id(doc_id)
         await self.embedding_storage.delete([int_id])
+        return True
 
     async def close(self) -> None:
         try:

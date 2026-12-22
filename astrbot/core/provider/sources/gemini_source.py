@@ -364,7 +364,11 @@ class ProviderGoogleGenAI(Provider):
                 thinking_config = types.ThinkingConfig(
                     thinking_budget=thinking_budget,
                 )
-        elif any(model_name.startswith(p) for p in ("gemini-3-", "gemini-3.")):
+        elif (
+            any(model_name.startswith(p) for p in ("gemini-3-", "gemini-3."))
+            or model_name in {"gemini-helium", "gemini-4-helium"}
+            or model_name.startswith("gemini-4-helium-")
+        ):
             # The thinkingLevel parameter, recommended for Gemini 3 models and onwards.
             # Use prefix match so new variants (3.1, 3-flash-lite-preview, etc.) are
             # covered without needing to keep an exhaustive list up to date.
@@ -376,6 +380,11 @@ class ProviderGoogleGenAI(Provider):
                 thinking_level = thinking_level.upper()
                 allowed_levels = {"MINIMAL", "LOW", "MEDIUM", "HIGH"}
                 fallback_level = "HIGH"
+                if (
+                    "helium" in model_name
+                    and getattr(types.ThinkingLevel, "XHIGH", None) is not None
+                ):
+                    allowed_levels.add("XHIGH")
                 if model_name.startswith("gemini-3.7"):
                     allowed_levels = {"LOW", "MEDIUM", "HIGH"}
                     fallback_level = "MEDIUM"

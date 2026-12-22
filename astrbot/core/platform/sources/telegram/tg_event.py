@@ -23,6 +23,9 @@ from astrbot.api.message_components import (
 )
 from astrbot.api.platform import AstrBotMessage, MessageType, PlatformMetadata
 from astrbot.core.utils.metrics import Metric
+from astrbot.core.utils.session_lock import SessionLockManager
+
+_group_stream_locks = SessionLockManager()
 
 
 def _is_gif(path: str) -> bool:
@@ -517,9 +520,11 @@ class TelegramPlatformEvent(AstrMessageEvent):
             )
         else:
             logger.info("[Telegram] 流式输出: 使用 edit_message_text fallback (群聊)")
-            await self._send_streaming_edit(
-                user_name, message_thread_id, payload, generator
-            )
+            key = f"{self.get_platform_id()}:{self.message_obj.group_id}"
+            async with _group_stream_locks.acquire_lock(key):
+                await self._send_streaming_edit(
+                    user_name, message_thread_id, payload, generator
+                )
 
         # 内联父类 send_streaming 的副作用（避免传入已消费的 generator）
         asyncio.create_task(
@@ -680,6 +685,26 @@ class TelegramPlatformEvent(AstrMessageEvent):
             await self._process_chain_items(
                 chain, payload, user_name, message_thread_id, _append_text
             )
+
+            while len(delta) > self.MAX_MESSAGE_LENGTH:
+                chunk = self._split_message(delta)[0]
+                if message_id is not None:
+                    try:
+                        await self.client.edit_message_text(
+                            text=chunk,
+                            chat_id=payload["chat_id"],
+                            message_id=message_id,
+                        )
+                    except Exception as e:
+                        logger.warning(f"编辑消息失败(streaming-split): {e!s}")
+                    message_id = None
+                else:
+                    await self._send_final_segment(chunk, payload)
+                delta = delta[len(chunk) :].lstrip()
+                current_content = ""
+
+            if not delta.strip():
+                continue
 
             # 编辑或发送消息
             if message_id and len(delta) <= self.MAX_MESSAGE_LENGTH:

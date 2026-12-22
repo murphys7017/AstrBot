@@ -67,7 +67,10 @@ async def test_insert_batch_raises_friendly_error_for_embedding_count_mismatch()
 
 
 @pytest.mark.asyncio
-async def test_retrieve_keeps_ranked_candidates_beyond_storage_default_limit() -> None:
+@pytest.mark.parametrize("limit_keyword", ["k", "top_k"])
+async def test_retrieve_keeps_ranked_candidates_beyond_storage_default_limit(
+    limit_keyword: str,
+) -> None:
     vec_db = FaissVecDB.__new__(FaissVecDB)
     vec_db.embedding_provider = AsyncMock()
     vec_db.embedding_provider.get_embedding.return_value = [0.1]
@@ -98,7 +101,7 @@ async def test_retrieve_keeps_ranked_candidates_beyond_storage_default_limit() -
     results = await FaissVecDB.retrieve(
         vec_db,
         "query",
-        k=1,
+        **{limit_keyword: 1},
         fetch_k=len(ranked_ids),
         metadata_filters={"manual": "sports"},
     )
@@ -107,6 +110,28 @@ async def test_retrieve_keeps_ranked_candidates_beyond_storage_default_limit() -
     call_kwargs = vec_db.document_storage.get_documents.await_args.kwargs
     assert call_kwargs["limit"] is None
     assert list(call_kwargs["ids"]) == ranked_ids
+
+
+@pytest.mark.asyncio
+async def test_retrieve_rejects_both_limit_keywords() -> None:
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+
+    with pytest.raises(TypeError, match="only one"):
+        await FaissVecDB.retrieve(vec_db, "query", top_k=3, k=3)
+
+
+@pytest.mark.asyncio
+async def test_delete_reports_whether_the_document_existed() -> None:
+    vec_db = FaissVecDB.__new__(FaissVecDB)
+    vec_db.document_storage = AsyncMock()
+    vec_db.embedding_storage = AsyncMock()
+    vec_db.document_storage.get_document_by_doc_id.return_value = None
+
+    assert await FaissVecDB.delete(vec_db, "missing") is False
+    vec_db.document_storage.get_document_by_doc_id.return_value = {"id": 42}
+
+    assert await FaissVecDB.delete(vec_db, "present") is True
+    vec_db.embedding_storage.delete.assert_awaited_once_with([42])
 
 
 def test_embedding_storage_rejects_zero_dimension_for_a_fresh_index(tmp_path) -> None:

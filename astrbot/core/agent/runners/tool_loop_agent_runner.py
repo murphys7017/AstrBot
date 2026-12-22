@@ -1816,6 +1816,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 else:
                     valid_params = func_tool_args
 
+                execution_params = copy.deepcopy(valid_params)
+                hook_params = copy.deepcopy(valid_params)
+
                 if real_handler:
                     validation_error = self._validate_local_tool_parameters(
                         func_tool,
@@ -1834,7 +1837,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     await self.agent_hooks.on_tool_start(
                         self.run_context,
                         func_tool,
-                        valid_params,
+                        hook_params,
                     )
                 except Exception as e:
                     logger.error(f"Error in on_tool_start hook: {e}", exc_info=True)
@@ -1842,7 +1845,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 executor = self.tool_executor.execute(
                     tool=func_tool,
                     run_context=self.run_context,
-                    **valid_params,  # 只传递有效的参数
+                    **execution_params,  # 只传递有效的参数
                 )
 
                 async for resp in self._iter_tool_results_with_deadline(executor):  # type: ignore

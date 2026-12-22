@@ -1292,43 +1292,41 @@ class PluginService(DashboardService):
         ssl_context = ssl.create_default_context(cafile=certifi.where())
         connector = aiohttp.TCPConnector(ssl=ssl_context)
 
-        for url in source.urls:
-            try:
-                async with (
-                    aiohttp.ClientSession(
-                        trust_env=True,
-                        connector=connector,
-                    ) as session,
-                    session.get(url) as response,
-                ):
-                    if response.status == 200:
-                        try:
-                            remote_data = await response.json()
-                        except aiohttp.ContentTypeError:
-                            remote_text = await response.text()
-                            remote_data = json.loads(remote_text)
+        async with aiohttp.ClientSession(
+            trust_env=True,
+            connector=connector,
+        ) as session:
+            for url in source.urls:
+                try:
+                    async with session.get(url) as response:
+                        if response.status == 200:
+                            try:
+                                remote_data = await response.json()
+                            except aiohttp.ContentTypeError:
+                                remote_text = await response.text()
+                                remote_data = json.loads(remote_text)
 
-                        # 检查远程数据是否为空
-                        if not remote_data or (
-                            isinstance(remote_data, dict) and len(remote_data) == 0
-                        ):
-                            logger.warning(f"远程插件市场数据为空: {url}")
-                            continue  # 继续尝试其他URL或使用缓存
+                            # 检查远程数据是否为空
+                            if not remote_data or (
+                                isinstance(remote_data, dict) and len(remote_data) == 0
+                            ):
+                                logger.warning(f"远程插件市场数据为空: {url}")
+                                continue  # 继续尝试其他URL或使用缓存
 
-                        logger.info(
-                            f"成功获取远程插件市场数据，包含 {len(remote_data)} 个插件"
-                        )
-                        # 获取最新的MD5并保存到缓存
-                        current_md5 = await self._fetch_remote_md5(source.md5_url)
-                        self._save_plugin_cache(
-                            source.cache_file,
-                            remote_data,
-                            current_md5,
-                        )
-                        return Response().ok(remote_data).__dict__
-                    logger.error(f"请求 {url} 失败，状态码：{response.status}")
-            except Exception as e:
-                logger.error(f"请求 {url} 失败，错误：{e}")
+                            logger.info(
+                                f"成功获取远程插件市场数据，包含 {len(remote_data)} 个插件"
+                            )
+                            # 获取最新的MD5并保存到缓存
+                            current_md5 = await self._fetch_remote_md5(source.md5_url)
+                            self._save_plugin_cache(
+                                source.cache_file,
+                                remote_data,
+                                current_md5,
+                            )
+                            return Response().ok(remote_data).__dict__
+                        logger.error(f"请求 {url} 失败，状态码：{response.status}")
+                except Exception as e:
+                    logger.error(f"请求 {url} 失败，错误：{e}")
 
         # 如果远程获取失败，尝试使用缓存数据
         if not cached_data:

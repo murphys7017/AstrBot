@@ -440,7 +440,9 @@ export default {
       save_message_snack: false,
       save_message: "",
       save_message_success: "",
-  configContentKey: 0,
+      configContentKey: 0,
+      configLoadId: 0,
+      configListId: 0,
       lastSavedConfigSnapshot: '',
 
       // 配置类型切换
@@ -532,48 +534,41 @@ export default {
         : null;
     },
     getConfigInfoList(abconf_id) {
-      // 获取配置列表
+      const loadId = this.configLoadId;
+      const listId = ++this.configListId;
       axios.get('/api/config/abconfs').then((res) => {
+        if (listId !== this.configListId) return;
         this.configInfoList = res.data.data.info_list;
+        if (loadId !== this.configLoadId || !abconf_id) return;
 
-        if (abconf_id) {
-          let matched = false;
-          for (let i = 0; i < this.configInfoList.length; i++) {
-            if (this.configInfoList[i].id === abconf_id) {
-              this.selectedConfigID = this.configInfoList[i].id;
-              this.currentConfigId = this.configInfoList[i].id;
-              this.getConfig(abconf_id);
-              matched = true;
-              break;
-            }
-          }
-
-          if (!matched && this.configInfoList.length) {
-            // 当找不到目标配置时，默认展示列表中的第一个配置
-            this.selectedConfigID = this.configInfoList[0].id;
-            this.currentConfigId = this.configInfoList[0].id;
-            this.getConfig(this.selectedConfigID);
-          }
-        }
+        const target = this.configInfoList.find((item) => item.id === abconf_id)
+          || this.configInfoList[0];
+        if (!target) return;
+        this.selectedConfigID = target.id;
+        this.getConfig(target.id);
       }).catch((err) => {
+        if (listId !== this.configListId || loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
       });
     },
     getConfig(abconf_id) {
+      const loadId = ++this.configLoadId;
+      const configId = abconf_id || this.selectedConfigID;
       this.fetched = false
       const params = {};
 
       if (this.isSystemConfig) {
         params.system_config = '1';
       } else {
-        params.id = abconf_id || this.selectedConfigID;
+        params.id = configId;
       }
 
       axios.get('/api/config/abconf', {
         params: params
       }).then((res) => {
+        if (loadId !== this.configLoadId) return;
         this.config_data = res.data.data.config;
         this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
         this.fetched = true
@@ -581,12 +576,14 @@ export default {
         this.configContentKey += 1;
         // 获取配置后更新
           this.$nextTick(() => {
+            if (loadId !== this.configLoadId) return;
             this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
             if (!this.isSystemConfig) {
               this.currentConfigId = abconf_id || this.selectedConfigID;
             }
           });
       }).catch((err) => {
+        if (loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -597,9 +594,11 @@ export default {
     },
     updateConfig() {
       if (!this.fetched) return;
+      const loadId = this.configLoadId;
+      const savedConfig = JSON.parse(JSON.stringify(this.config_data));
 
       const postData = {
-        config: JSON.parse(JSON.stringify(this.config_data)),
+        config: savedConfig,
       };
 
       if (this.isSystemConfig) {
@@ -610,11 +609,12 @@ export default {
       }
 
       return axios.post('/api/config/astrbot/update', postData).then(async (res) => {
+        if (loadId !== this.configLoadId) return { success: false };
         if (res.data.status === "ok") {
           this.save_message = res.data.message || this.messages.saveSuccess;
           this.save_message_snack = true;
           this.save_message_success = "success";
-          await this.onConfigSaved();
+          this.onConfigSaved(savedConfig);
 
           if (this.isSystemConfig) {
             restartAstrBotRuntime(this.$refs.wfr).catch(() => {})
@@ -627,6 +627,7 @@ export default {
           return { success: false };
         }
       }).catch((err) => {
+        if (loadId !== this.configLoadId) return { success: false };
         this.save_message = this.messages.saveError;
         this.save_message_snack = true;
         this.save_message_success = "error";
@@ -634,22 +635,9 @@ export default {
       });
     },
     // 重置未保存状态
-    async onConfigSaved() {
-      await this.refreshSavedConfig();
-    },
-    async refreshSavedConfig() {
-      const params = {};
-      if (this.isSystemConfig) {
-        params.system_config = '1';
-      } else {
-        params.id = this.selectedConfigID;
-      }
-      const res = await axios.get('/api/config/abconf', { params });
-      this.config_data = res.data.data.config;
-      this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
-      this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
-      this.metadata = this.projectConfigMetadata(res.data.data.metadata);
-      this.configContentKey += 1;
+    onConfigSaved(savedConfig = this.config_data) {
+      this.originalConfigData = JSON.parse(JSON.stringify(savedConfig));
+      this.lastSavedConfigSnapshot = this.getConfigSnapshot(savedConfig);
     },
 
     configToString() {

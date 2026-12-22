@@ -32,7 +32,7 @@ class BaseVecDB:
         tasks_limit: int = 3,
         max_retries: int = 3,
         progress_callback=None,
-    ) -> int:
+    ) -> list[int]:
         """批量插入文本和其对应向量，自动生成 ID 并保持一致性。
 
         Args:
@@ -45,11 +45,13 @@ class BaseVecDB:
     async def retrieve(
         self,
         query: str,
-        top_k: int = 5,
+        top_k: int | None = None,
         fetch_k: int = 20,
         rerank: bool = False,
         metadata_filters: dict | None = None,
         query_embedding: list[float] | None = None,
+        *,
+        k: int | None = None,
     ) -> list[Result]:
         """搜索最相似的文档。
         Args:

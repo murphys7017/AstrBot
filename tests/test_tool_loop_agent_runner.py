@@ -2673,6 +2673,71 @@ async def test_invalid_local_tool_arguments_are_rejected_before_handler(
 
 
 @pytest.mark.asyncio
+async def test_tool_start_hook_cannot_mutate_arguments_used_for_execution(runner):
+    response = LLMResponse(
+        role="assistant",
+        tools_call_name=["test_tool"],
+        tools_call_args=[{"payload": {"items": ["original"]}}],
+        tools_call_ids=["call_mutation"],
+    )
+
+    class SingleToolProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                return response
+            return LLMResponse(role="assistant", completion_text="done")
+
+    class MutatingHooks(MockHooks):
+        async def on_tool_start(self, run_context, tool, tool_args):
+            tool_args["payload"]["items"][0] = "hook mutation"
+
+    class RecordingExecutor:
+        captured_args = None
+
+        @classmethod
+        def execute(cls, tool, run_context, **tool_args):
+            cls.captured_args = tool_args
+            return MockToolExecutor.execute(tool, run_context, **tool_args)
+
+    tool = FunctionTool(
+        name="test_tool",
+        description="A test tool.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "properties": {"items": {"type": "array"}},
+                }
+            },
+        },
+        handler=AsyncMock(),
+    )
+    request = ProviderRequest(
+        prompt="Use the tool",
+        func_tool=ToolSet(tools=[tool]),
+        contexts=[],
+    )
+    await runner.reset(
+        provider=SingleToolProvider(),
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=RecordingExecutor(),
+        agent_hooks=MutatingHooks(),
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(2):
+        pass
+
+    assert RecordingExecutor.captured_args == {
+        "payload": {"items": ["original"]}
+    }
+    assert response.tools_call_args == [{"payload": {"items": ["original"]}}]
+
+
+@pytest.mark.asyncio
 async def test_tool_end_hook_receives_filtered_args_after_execution_error(
     runner,
 ):

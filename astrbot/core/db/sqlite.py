@@ -38,12 +38,21 @@ TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE metacharacters so searches match literal text."""
+    return value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+
+
 def _webchat_session_title_match(keyword: str):
     """Match a WebChat conversation by its platform-session display name."""
     return (
         select(1)
         .where(col(PlatformSession.platform_id) == "webchat")
-        .where(col(PlatformSession.display_name).ilike(f"%{keyword}%"))
+        .where(
+            col(PlatformSession.display_name).ilike(
+                f"%{_escape_like(keyword)}%", escape="\\"
+            )
+        )
         .where(col(ConversationV2.platform_id) == "webchat")
         .where(
             col(ConversationV2.user_id).like(
@@ -415,13 +424,17 @@ class SQLiteDatabase(BaseDatabase):
                     search_query,
                     ensure_ascii=True,
                 )[1:-1]
+                search_pattern = f"%{_escape_like(search_query)}%"
+                escaped_search_pattern = f"%{_escape_like(escaped_search_query)}%"
                 base_query = base_query.where(
                     or_(
-                        col(ConversationV2.title).ilike(f"%{search_query}%"),
-                        content_text.ilike(f"%{search_query}%"),
-                        content_text.ilike(f"%{escaped_search_query}%"),
-                        col(ConversationV2.user_id).ilike(f"%{search_query}%"),
-                        col(ConversationV2.conversation_id).ilike(f"%{search_query}%"),
+                        col(ConversationV2.title).ilike(search_pattern, escape="\\"),
+                        content_text.ilike(search_pattern, escape="\\"),
+                        content_text.ilike(escaped_search_pattern, escape="\\"),
+                        col(ConversationV2.user_id).ilike(search_pattern, escape="\\"),
+                        col(ConversationV2.conversation_id).ilike(
+                            search_pattern, escape="\\"
+                        ),
                         _webchat_session_title_match(search_query),
                     ),
                 )
@@ -438,11 +451,7 @@ class SQLiteDatabase(BaseDatabase):
             for exclude_id in exclude_ids:
                 if not exclude_id:
                     continue
-                escaped = (
-                    exclude_id.replace("\\", "\\\\")
-                    .replace("%", r"\%")
-                    .replace("_", r"\_")
-                )
+                escaped = _escape_like(exclude_id)
                 base_query = base_query.where(
                     ~or_(
                         col(ConversationV2.user_id) == exclude_id,

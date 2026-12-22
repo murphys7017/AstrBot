@@ -5,6 +5,7 @@
 
 import json
 import os
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,18 @@ from astrbot.core.knowledge_base.retrieval.tokenizer import (
 
 if TYPE_CHECKING:
     from astrbot.core.db.vec_db.faiss_impl import FaissVecDB
+
+
+def _bm25_token(token: str) -> str:
+    """Fold case and Latin accents consistently with the FTS5 fallback."""
+    if token.isascii():
+        return token.lower()
+    return "".join(
+        unicodedata.normalize("NFD", char)[0]
+        if unicodedata.name(char, "").startswith("LATIN ")
+        else char
+        for char in token
+    ).lower()
 
 
 @dataclass
@@ -119,8 +132,18 @@ class SparseRetriever:
         kb_ids: list[str],
         kb_options: dict,
     ) -> list[SparseResult]:
+        tokenized_query = [
+            _bm25_token(token)
+            for token in tokenize_text(query, self.hit_stopwords)
+        ]
+        if not tokenized_query:
+            return []
+
+        query_terms = set(tokenized_query)
         top_k_sparse = 0
         chunks = []
+        tokenized_corpus = []
+        matching_indices = []
         for kb_id in kb_ids:
             vec_db: FaissVecDB | None = kb_options.get(kb_id, {}).get("vec_db")
             if not vec_db:
@@ -130,35 +153,35 @@ class SparseRetriever:
                 limit=None,
                 offset=None,
             )
-            chunk_mds = [json.loads(doc["metadata"]) for doc in result]
-            result = [
-                {
-                    "chunk_id": doc["doc_id"],
-                    "chunk_index": chunk_md["chunk_index"],
-                    "doc_id": chunk_md["kb_doc_id"],
-                    "kb_id": kb_id,
-                    "text": doc["text"],
-                }
-                for doc, chunk_md in zip(result, chunk_mds)
-            ]
-            chunks.extend(result)
+            for doc in result:
+                chunk_md = json.loads(doc["metadata"])
+                tokens = [
+                    _bm25_token(token)
+                    for token in tokenize_text(doc["text"], self.hit_stopwords)
+                ]
+                tokenized_corpus.append(tokens)
+                if query_terms.isdisjoint(tokens):
+                    continue
+                matching_indices.append(len(tokenized_corpus) - 1)
+                chunks.append(
+                    {
+                        "chunk_id": doc["doc_id"],
+                        "chunk_index": chunk_md["chunk_index"],
+                        "doc_id": chunk_md["kb_doc_id"],
+                        "kb_id": kb_id,
+                        "text": doc["text"],
+                    }
+                )
             top_k_sparse += kb_options.get(kb_id, {}).get("top_k_sparse", 50)
 
         if not chunks:
             return []
 
-        # 2. 准备文档和索引
-        corpus = [chunk["text"] for chunk in chunks]
-        tokenized_corpus = [tokenize_text(doc, self.hit_stopwords) for doc in corpus]
-
-        # 3. 构建 BM25 索引
+        # Score only query-matching chunks so zero-score documents cannot leak in.
         from rank_bm25 import BM25Okapi
 
         bm25 = BM25Okapi(tokenized_corpus)
-
-        # 4. 执行检索
-        tokenized_query = tokenize_text(query, self.hit_stopwords)
-        scores = bm25.get_scores(tokenized_query)
+        scores = bm25.get_batch_scores(tokenized_query, matching_indices)
 
         # 5. 排序并返回 Top-K
         results = []

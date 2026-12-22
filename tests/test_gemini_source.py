@@ -166,6 +166,24 @@ async def test_gemini_37_minimal_thinking_level_falls_back_to_medium():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["gemini-helium", "gemini-4-helium"])
+async def test_gemini_helium_supports_minimal_and_xhigh_thinking(model):
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {"gm_thinking_config": {"level": "MINIMAL"}}
+    provider.provider_settings = {}
+    provider.model_name = model
+    provider.safety_settings = []
+
+    minimal = await provider._prepare_query_config({"model": model})
+    provider.provider_config["gm_thinking_config"]["level"] = "XHIGH"
+    xhigh = await provider._prepare_query_config({"model": model})
+
+    assert minimal.thinking_config.thinking_level == types.ThinkingLevel.MINIMAL
+    expected_xhigh = getattr(types.ThinkingLevel, "XHIGH", types.ThinkingLevel.HIGH)
+    assert xhigh.thinking_config.thinking_level == expected_xhigh
+
+
+@pytest.mark.asyncio
 async def test_gemini_prepare_conversation_removes_leading_model_content():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.provider_config = {}

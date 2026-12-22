@@ -91,3 +91,62 @@ async def test_webchat_session_title_is_searchable(temp_db):
     assert [conversation.conversation_id for conversation in conversations] == [
         "webchat-title-search"
     ]
+
+
+@pytest.mark.asyncio
+async def test_conversation_search_treats_like_wildcards_as_literal(temp_db):
+    conversations = [
+        ConversationV2(
+            conversation_id="literal-percent",
+            platform_id="test",
+            user_id="test:FriendMessage:1",
+            title="Price is 100% today",
+            content=[],
+            created_at=datetime(2026, 1, 5, tzinfo=UTC),
+            updated_at=datetime(2026, 1, 5, tzinfo=UTC),
+        ),
+        ConversationV2(
+            conversation_id="percent-near-match",
+            platform_id="test",
+            user_id="test:FriendMessage:2",
+            title="Price is 100X today",
+            content=[],
+            created_at=datetime(2026, 1, 6, tzinfo=UTC),
+            updated_at=datetime(2026, 1, 6, tzinfo=UTC),
+        ),
+        ConversationV2(
+            conversation_id="literal-underscore",
+            platform_id="test",
+            user_id="test:FriendMessage:3",
+            title="key_name",
+            content=[],
+            created_at=datetime(2026, 1, 7, tzinfo=UTC),
+            updated_at=datetime(2026, 1, 7, tzinfo=UTC),
+        ),
+        ConversationV2(
+            conversation_id="underscore-near-match",
+            platform_id="test",
+            user_id="test:FriendMessage:4",
+            title="keyXname",
+            content=[],
+            created_at=datetime(2026, 1, 8, tzinfo=UTC),
+            updated_at=datetime(2026, 1, 8, tzinfo=UTC),
+        ),
+    ]
+    async with temp_db.get_db() as session:
+        async with session.begin():
+            session.add_all(conversations)
+
+    percent_matches, percent_total = await temp_db.get_filtered_conversations(
+        page=1, page_size=10, search_query="100%"
+    )
+    underscore_matches, underscore_total = await temp_db.get_filtered_conversations(
+        page=1, page_size=10, search_query="key_name"
+    )
+
+    assert percent_total == 1
+    assert [item.conversation_id for item in percent_matches] == ["literal-percent"]
+    assert underscore_total == 1
+    assert [item.conversation_id for item in underscore_matches] == [
+        "literal-underscore"
+    ]
