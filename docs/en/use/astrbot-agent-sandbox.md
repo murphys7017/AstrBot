@@ -60,6 +60,9 @@ After deployment:
 - Set `Shipyard Neo API Endpoint` to the corresponding address, for example `http://<your-host>:8114`
 - Set `Shipyard Neo Access Token` to the Bay API key; if AstrBot can access Bay's `credentials.json`, you may also leave it empty and let AstrBot auto-discover it
 
+> [!IMPORTANT]
+> File access scope applies only to AstrBot's built-in local file and code-execution tools. It does not isolate plugins or MCP tools: plugin handlers run in AstrBot, local MCP (stdio) servers run as child processes, and remote MCP tools run in the MCP server's environment. Switching to a third-party sandbox does not change those tools' file permissions. Disable plugin or MCP tools you do not need and restrict who can call the remaining tools.
+
 ### Reference: Full `config.yaml` Example (with Notes)
 
 If you want to customize the deployment parameters of `Shipyard Neo`, you can refer to the complete example below, adapted from [`deploy/docker/config.yaml`](https://github.com/AstrBotDevs/shipyard-neo/blob/main/deploy/docker/config.yaml). It keeps the default structure and adds explanatory notes to make each option easier to understand.

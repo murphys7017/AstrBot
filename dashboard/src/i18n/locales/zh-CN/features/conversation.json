@@ -60,6 +60,7 @@
       "editMode": "编辑对话",
       "previewMode": "预览模式",
       "saveChanges": "保存修改",
+      "showEarlier": "显示更早的 {count} 条消息",
       "close": "关闭",
       "confirmClose": "您有未保存的更改，确定要关闭吗？"
     },

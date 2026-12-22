@@ -244,7 +244,17 @@
                     </div>
 
                     <!-- 预览模式 - 聊天界面 -->
-                    <div v-else class="conversation-messages-container" style="background-color: var(--v-theme-surface);"
+                    <v-btn
+                        v-if="historyStart > 0 && !isEditingHistory"
+                        block
+                        variant="text"
+                        size="small"
+                        class="mb-2"
+                        @click="visibleHistoryLimit += HISTORY_PAGE_SIZE"
+                    >
+                        {{ tm('dialogs.view.showEarlier', { count: historyStart }) }}
+                    </v-btn>
+                    <div v-if="!isEditingHistory" class="conversation-messages-container" style="background-color: var(--v-theme-surface);"
                         ref="messagesContainer"
                         @wheel.prevent="onContainerWheel">
                         <!-- 空对话提示 -->
@@ -387,6 +397,8 @@ import {
 } from '@/utils/confirmDialog';
 import { copyToClipboard } from '@/utils/clipboard';
 
+const HISTORY_PAGE_SIZE = 30;
+
 export default {
     name: 'ConversationPage',
     components: {
@@ -440,6 +452,7 @@ export default {
             // 选中的对话
             selectedConversation: null,
             conversationHistory: [],
+            visibleHistoryLimit: HISTORY_PAGE_SIZE,
 
             // 编辑表单
             editedItem: {
@@ -544,6 +557,9 @@ export default {
         },
 
         // 将对话历史转换为 MessageList 组件期望的格式
+        historyStart() {
+            return Math.max(0, this.conversationHistory.length - this.visibleHistoryLimit);
+        },
         formattedMessages() {
             // 按 tool_call_id 索引 tool 角色消息的执行结果
             const toolResultsById = {};
@@ -554,6 +570,7 @@ export default {
             }
 
             return this.conversationHistory
+                .slice(this.historyStart)
                 // tool / system 等非聊天角色不直接渲染为气泡，避免大文本走 markdown 路径卡死页面
                 .filter(msg => msg.role === 'user' || msg.role === 'assistant')
                 .map(msg => {
@@ -798,6 +815,7 @@ export default {
                     try {
                         const historyData = response.data.data.history || '[]';
                         this.conversationHistory = JSON.parse(historyData);
+                        this.visibleHistoryLimit = HISTORY_PAGE_SIZE;
                         this.editedHistory = JSON.stringify(this.conversationHistory, null, 2);
                     } catch (e) {
                         this.conversationHistory = [];
@@ -840,6 +858,7 @@ export default {
 
                 if (response.data.status === "ok") {
                     this.conversationHistory = historyJson;
+                    this.visibleHistoryLimit = HISTORY_PAGE_SIZE;
                     this.showSuccessMessage(this.tm('messages.historySaveSuccess'));
                     this.isEditingHistory = false;
                 } else {

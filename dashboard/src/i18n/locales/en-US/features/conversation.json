@@ -60,6 +60,7 @@
       "editMode": "Edit Conversation",
       "previewMode": "Preview Mode",
       "saveChanges": "Save Changes",
+      "showEarlier": "Show {count} earlier messages",
       "close": "Close",
       "confirmClose": "You have unsaved changes, are you sure you want to close?"
     },
