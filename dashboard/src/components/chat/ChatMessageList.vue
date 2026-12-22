@@ -200,6 +200,14 @@
                       <div class="chat-error-content">
                         <strong>{{ tm(`executionError.${errorCategory(part)}.title`) }}</strong>
                         <p>{{ tm(`executionError.${errorCategory(part)}.description`) }}</p>
+                        <v-btn
+                          v-if="['noModel', 'modelConfiguration'].includes(errorCategory(part))"
+                          size="small"
+                          variant="tonal"
+                          @click="emit('configureModels')"
+                        >
+                          {{ tm("executionError.configureModels") }}
+                        </v-btn>
                         <details v-if="part.message" class="chat-error-details">
                           <summary>{{ tm("executionError.details") }}</summary>
                           <pre>{{ part.message }}</pre>
@@ -489,6 +497,7 @@ const emit = defineEmits<{
   openThread: [thread: ChatThread];
   openReasoning: [payload: { message: ChatRecord; blockIndex: number }];
   openRefs: [refs: unknown];
+  configureModels: [];
 }>();
 
 setCustomComponents("chat-message", {

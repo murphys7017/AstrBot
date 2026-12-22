@@ -4,6 +4,7 @@ import shlex
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -279,18 +280,17 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                 elif msg_type == "file":
                     path = msg.get("path")
                     url = msg.get("url")
-                    name = (
-                        msg.get("text")
-                        or (os.path.basename(path) if path else "")
-                        or (os.path.basename(url) if url else "")
-                        or "file"
-                    )
+                    caption = (msg.get("text") or "").strip()
+                    if caption:
+                        components.append(Comp.Plain(text=caption))
                     if path:
                         local_path, _ = await self._resolve_path_from_sandbox(
                             context, path, component_type="file"
                         )
+                        name = os.path.basename(path) or "file"
                         components.append(Comp.File(name=name, file=local_path))
                     elif url:
+                        name = os.path.basename(unquote(urlsplit(url).path)) or "file"
                         components.append(Comp.File(name=name, url=url))
                     else:
                         return f"error: messages[{idx}] must include path or url for file component."

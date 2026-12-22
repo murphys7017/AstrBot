@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import inspect
+import json
 import sys
 import time
 import traceback
@@ -1858,9 +1859,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                             else ""
                         )
                         if not res.content:
+                            structured = res.structuredContent
+                            result_text = (
+                                "The tool returned no content."
+                                if structured is None
+                                else json.dumps(structured, ensure_ascii=False)
+                            )
                             _append_tool_call_result(
-                                func_tool_id,
-                                result_prefix + "The tool returned no content.",
+                                func_tool_id, result_prefix + result_text
                             )
                             continue
 

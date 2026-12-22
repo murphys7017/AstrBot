@@ -17,6 +17,7 @@ class KookApiPaths:
     GATEWAY_INDEX = f"{BASE_URL}{API_VERSION_PATH}/gateway/index"
 
     # 消息相关
+    ASSET_VOICE_TOKEN = f"{BASE_URL}{API_VERSION_PATH}/asset/voice-token"
     ASSET_CREATE = f"{BASE_URL}{API_VERSION_PATH}/asset/create"
     ## 频道消息
     CHANNEL_MESSAGE_CREATE = f"{BASE_URL}{API_VERSION_PATH}/message/create"
@@ -59,6 +60,7 @@ class KookModuleType(str, Enum):
     DIVIDER = "divider"
     FILE = "file"
     AUDIO = "audio"
+    VOICE = "voice"
     VIDEO = "video"
     COUNTDOWN = "countdown"
     INVITE = "invite"
@@ -276,6 +278,11 @@ class FileModule(KookCardModelBase):
     """cover 仅音频有效, 是音频的封面图"""
 
 
+class VoiceModule(KookCardModelBase):
+    type: Literal[KookModuleType.VOICE] = KookModuleType.VOICE
+    media_id: int
+
+
 class CountdownModule(KookCardModelBase):
     """startTime 和 endTime 为毫秒时间戳，startTime 和 endTime 不能小于服务器当前时间戳。"""
 
@@ -304,6 +311,7 @@ AnyModule = Annotated[
     | ContextModule
     | DividerModule
     | FileModule
+    | VoiceModule
     | CountdownModule
     | InviteModule,
     Field(discriminator="type"),

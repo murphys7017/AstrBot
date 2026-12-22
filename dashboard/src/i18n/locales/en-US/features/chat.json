@@ -206,7 +206,8 @@
       "title": "The response could not be completed",
       "description": "Try again later or expand the details to see the cause."
     },
-    "details": "Show details"
+    "details": "Show details",
+    "configureModels": "Configure models"
   },
   "batch": {
     "selected": "{count} selected",

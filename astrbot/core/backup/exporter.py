@@ -7,6 +7,7 @@
 import hashlib
 import json
 import os
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -87,8 +88,11 @@ class AstrBotExporter:
         Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        zip_filename = f"astrbot_backup_{timestamp}.zip"
-        zip_path = os.path.join(output_dir, zip_filename)
+        fd, zip_path = tempfile.mkstemp(
+            prefix=f"astrbot_backup_{timestamp}_", suffix=".zip", dir=output_dir
+        )
+        os.close(fd)
+        self._checksums = {}
 
         logger.info(f"开始导出备份到 {zip_path}")
 
@@ -250,7 +254,7 @@ class AstrBotExporter:
                     )
                 except Exception as e:
                     logger.warning(f"导出知识库表 {table_name} 失败: {e}")
-                    export_data[table_name] = []
+                    raise
 
         return export_data
 
@@ -329,11 +333,21 @@ class AstrBotExporter:
 
             file_count = 0
             total_size = 0
+            skipped = 0
 
             try:
                 for root, dirs, files in os.walk(full_path):
-                    # 跳过 __pycache__ 目录
-                    dirs[:] = [d for d in dirs if d != "__pycache__"]
+                    dirs[:] = [
+                        d
+                        for d in dirs
+                        if d
+                        not in {
+                            "__pycache__",
+                            ".pytest_cache",
+                            ".mypy_cache",
+                            ".ruff_cache",
+                        }
+                    ]
 
                     for file in files:
                         if file.endswith(EXCLUDED_TRANSIENT_FILE_SUFFIXES):
@@ -344,9 +358,10 @@ class AstrBotExporter:
                             # 计算相对路径
                             rel_path = file_path.relative_to(full_path)
                             archive_path = f"directories/{dir_name}/{rel_path}"
+                            size = file_path.stat().st_size
                             zf.write(str(file_path), archive_path)
                             file_count += 1
-                            total_size += file_path.stat().st_size
+                            total_size += size
                         except Exception as e:
                             if isinstance(e, PermissionError) and file.endswith(
                                 ".lock"
@@ -357,8 +372,15 @@ class AstrBotExporter:
                                     e,
                                 )
                                 continue
-                            logger.warning(f"导出文件 {file_path} 失败: {e}")
+                            skipped += 1
+                            logger.debug("Skipped unreadable file %s: %s", file_path, e)
 
+                if skipped:
+                    logger.warning(
+                        "Skipped %d unreadable files in backup directory %s",
+                        skipped,
+                        dir_name,
+                    )
                 stats[dir_name] = {"files": file_count, "size": total_size}
                 logger.debug(
                     f"导出目录 {dir_name}: {file_count} 个文件, {total_size} 字节"

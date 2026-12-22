@@ -194,6 +194,18 @@ class WebChatMessageEvent(AstrMessageEvent):
 
         return data
 
+    async def _send_pending_reasoning(self, platform_extras: dict | None = None) -> None:
+        reasoning = self.get_extra("_webchat_pending_reasoning")
+        if not reasoning:
+            return
+        self.set_extra("_webchat_pending_reasoning", None)
+        await self._send(
+            self.message_obj.message_id,
+            MessageChain(type="reasoning").message(reasoning),
+            session_id=self.session_id,
+            platform_extras=platform_extras,
+        )
+
     async def send(self, message: MessageChain | None) -> None:
         logger.debug(
             "WebChat send falling back to legacy path: session_id=%s message_id=%s",
@@ -201,6 +213,8 @@ class WebChatMessageEvent(AstrMessageEvent):
             self.message_obj.message_id,
         )
         message_id = self.message_obj.message_id
+        if message is not None:
+            await self._send_pending_reasoning()
         await WebChatMessageEvent._send(message_id, message, session_id=self.session_id)
         await super().send(MessageChain([]))
 
@@ -211,6 +225,7 @@ class WebChatMessageEvent(AstrMessageEvent):
         platform_extras: dict | None = None,
         record_send_operation: bool = True,
     ) -> None:
+        await self._send_pending_reasoning(platform_extras)
         await WebChatMessageEvent._send(
             self.message_obj.message_id,
             message,

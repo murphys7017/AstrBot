@@ -165,7 +165,10 @@ class WebChatQueueMgr:
                     message = "Message processing failed. Check the AstrBot logs and try again."
                     if str(exc) == "ffmpeg not found":
                         code = "ffmpegNotFound"
-                        message = "Audio processing failed: install FFmpeg and ensure it is in PATH."
+                        message = (
+                            "Audio processing failed: install FFmpeg and ensure it "
+                            "is in PATH."
+                        )
                     for frame_type, frame_data in (
                         ("error", {"code": code, "message": message}),
                         ("end", ""),

@@ -332,6 +332,35 @@
           !selectedProject && !loadingMessages && !activeMessages.length,
       }"
     >
+      <header
+        v-if="currentSession && !isProviderWorkspace && !selectedProject"
+        class="session-title-bar"
+      >
+        <template v-if="sessionProject">
+          <span>{{ sessionProject.title }}</span>
+          <v-icon size="16" aria-hidden="true">mdi-chevron-right</v-icon>
+        </template>
+        <input
+          v-if="inlineTitleSessionId"
+          ref="inlineTitleInput"
+          v-model="inlineTitleDraft"
+          :aria-label="tm('conversation.editDisplayName')"
+          @blur="finishInlineTitleEdit"
+          @keydown.enter.prevent="finishInlineTitleEdit"
+          @keydown.esc.prevent="cancelInlineTitleEdit"
+        />
+        <button
+          v-else
+          type="button"
+          :title="tm('conversation.editDisplayName')"
+          @dblclick="startInlineTitleEdit"
+          @keydown.enter.prevent="startInlineTitleEdit"
+          @keydown.f2.prevent="startInlineTitleEdit"
+          @keydown.space.prevent="startInlineTitleEdit"
+        >
+          {{ currentSessionTitle }}
+        </button>
+      </header>
       <section v-if="isProviderWorkspace" class="provider-workspace-shell">
         <ProviderChatCompletionPanel
           class="provider-workspace-page"
@@ -416,12 +445,6 @@
             />
           </div>
 
-          <div v-else-if="sessionProject" class="session-project-breadcrumb">
-            <span>{{ sessionProject.title }}</span>
-            <v-icon size="16">mdi-chevron-right</v-icon>
-            <span>{{ currentSessionTitle }}</span>
-          </div>
-
           <div v-else-if="!activeMessages.length" class="welcome-state">
             <div class="welcome-title">{{ tm("welcome.title") }}</div>
           </div>
@@ -462,6 +485,7 @@
               @open-thread="openThreadPanel"
               @open-reasoning="openReasoningPanel"
               @open-refs="openRefsSidebar"
+              @configure-models="openProviderWorkspace"
             />
           </div>
         </section>
@@ -1210,6 +1234,43 @@ async function handleDeleteProject(projectId: string) {
   }
 }
 
+const inlineTitleSessionId = ref("");
+const inlineTitleDraft = ref("");
+const inlineTitleInput = ref<HTMLInputElement | null>(null);
+
+async function startInlineTitleEdit() {
+  if (!currentSession.value || savingSessionTitle.value) return;
+  inlineTitleSessionId.value = currentSession.value.session_id;
+  inlineTitleDraft.value = currentSessionTitle.value;
+  await nextTick();
+  inlineTitleInput.value?.select();
+}
+
+function cancelInlineTitleEdit() {
+  inlineTitleSessionId.value = "";
+}
+
+watch(currSessionId, cancelInlineTitleEdit);
+
+async function finishInlineTitleEdit() {
+  const id = inlineTitleSessionId.value;
+  const title = inlineTitleDraft.value.trim();
+  cancelInlineTitleEdit();
+  if (
+    !id ||
+    id !== currSessionId.value ||
+    !title ||
+    title === currentSessionTitle.value
+  ) {
+    return;
+  }
+  try {
+    await persistSessionTitle(id, title);
+  } catch {
+    if (id === currSessionId.value) openSessionTitleDialog(id, title);
+  }
+}
+
 function openSessionTitleDialog(
   sessionId: string,
   title: string,
@@ -1228,26 +1289,29 @@ async function saveSessionTitleDialog() {
   try {
     const sessionId = editingSessionTitleId.value;
     const displayName = sessionTitleDraft.value.trim();
-    await axios.post("/api/chat/update_session_display_name", {
-      session_id: sessionId,
-      display_name: displayName,
-    });
-    updateSessionTitle(sessionId, displayName);
-    if (sessionDetails[sessionId]) {
-      sessionDetails[sessionId].display_name = displayName;
-    }
-    const projectSession = projectSessions.value.find(
-      (session) => session.session_id === sessionId,
-    );
-    if (projectSession) {
-      projectSession.display_name = displayName;
-    }
+    await persistSessionTitle(sessionId, displayName);
     if (refreshProjectSessionsAfterTitleSave.value) {
       await loadProjectSessions();
     }
     sessionTitleDialogOpen.value = false;
   } finally {
     savingSessionTitle.value = false;
+  }
+}
+
+async function persistSessionTitle(sessionId: string, displayName: string) {
+  const response = await axios.post("/api/chat/update_session_display_name", {
+    session_id: sessionId,
+    display_name: displayName,
+  });
+  if (response.data?.status === "error") throw new Error(response.data.message);
+  updateSessionTitle(sessionId, displayName);
+  if (sessionDetails[sessionId]) {
+    sessionDetails[sessionId].display_name = displayName;
+  }
+  const projectSession = projectSessions.value.find((session) => session.session_id === sessionId);
+  if (projectSession) {
+    projectSession.display_name = displayName;
   }
 }
 
@@ -2053,6 +2117,31 @@ function toggleTheme() {
   display: inline-block;
   width: 20px;
   margin-right: 8px;
+}
+
+.session-title-bar {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 16px;
+}
+
+.session-title-bar button,
+.session-title-bar input {
+  border-radius: 6px;
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-title-bar input {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.3);
+  width: min(320px, 100%);
 }
 
 .chat-main {

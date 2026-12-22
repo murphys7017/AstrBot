@@ -1,10 +1,10 @@
 <template>
     <v-menu v-model="menuOpen" :close-on-content-click="false" location="top" @update:model-value="handleMenuToggle">
         <template v-slot:activator="{ props: menuProps }">
-            <v-chip v-bind="menuProps" class="text-none provider-chip" variant="outlined" size="small">
+            <v-chip v-bind="menuProps" class="text-none provider-chip" variant="outlined" size="small" :title="selectedProviderId || undefined">
                 <v-icon start size="14">mdi-creation</v-icon>
                 <span v-if="selectedProviderId">
-                    {{ selectedProviderId }}
+                    {{ getCurrentSelection().modelName || selectedProviderId }}
                 </span>
                 <span v-else>Model</span>
             </v-chip>

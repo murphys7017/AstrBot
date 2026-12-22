@@ -1714,7 +1714,7 @@ CONFIG_METADATA_2 = {
                         "enable": False,
                         "api_key": "",
                         "api_base": "",
-                        "model": "whisper-1",
+                        "model": "gpt-transcribe",
                         "proxy": "",
                     },
                     "MiMo STT(API)": {
@@ -2060,6 +2060,20 @@ CONFIG_METADATA_2 = {
                         "timeout": 60,
                         "proxy": "",
                         "custom_extra_body": {},
+                    },
+                    "OpenCode Go Embedding": {
+                        "id": "opencode_go_embedding",
+                        "type": "openai_embedding",
+                        "provider": "opencode",
+                        "provider_type": "embedding",
+                        "hint": "provider_group.provider.openai_embedding.hint",
+                        "enable": True,
+                        "embedding_api_key": "",
+                        "embedding_api_base": "https://opencode.ai/inference/go/openai/v1",
+                        "embedding_model": "text-embedding-3-small",
+                        "embedding_dimensions": 1536,
+                        "timeout": 20,
+                        "proxy": "",
                     },
                     "Volcengine Embedding": {
                         "id": "volcengine_embedding",
@@ -4297,6 +4311,7 @@ CONFIG_METADATA_3 = {
                         "type": "bool",
                     },
                     "platform_settings.reply_prefix": {
+                        "collapsed": True,
                         "description": "回复时的文本前缀",
                         "type": "string",
                     },
@@ -4309,14 +4324,17 @@ CONFIG_METADATA_3 = {
                         "type": "bool",
                     },
                     "platform_settings.forward_threshold": {
+                        "collapsed": True,
                         "description": "转发消息的字数阈值",
                         "type": "int",
                     },
                     "platform_settings.empty_mention_waiting": {
+                        "collapsed": True,
                         "description": "只 @ 机器人是否触发等待",
                         "type": "bool",
                     },
                     "disable_builtin_commands": {
+                        "collapsed": True,
                         "description": "禁用自带指令",
                         "type": "bool",
                         "hint": "禁用所有 AstrBot 的自带指令，如 help, provider, model 等。",

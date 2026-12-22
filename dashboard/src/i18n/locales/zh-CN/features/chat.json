@@ -206,7 +206,8 @@
       "title": "这次回复未能完成",
       "description": "稍后重试，或展开详情查看原因。"
     },
-    "details": "查看详情"
+    "details": "查看详情",
+    "configureModels": "配置模型"
   },
   "batch": {
     "selected": "已选择 {count} 个",
