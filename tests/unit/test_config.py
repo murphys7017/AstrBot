@@ -1663,6 +1663,24 @@ class TestConfigMetadataI18n:
 
 class TestConfigRouteMemoryReload:
     @pytest.mark.asyncio
+    async def test_save_rejects_non_string_config_id(self):
+        route = object.__new__(ConfigRoute)
+
+        with patch(
+            "astrbot.dashboard.services.config_service.request",
+            new=AwaitableJsonRequest(
+                {
+                    "config": {},
+                    "conf_id": {"id": "default"},
+                }
+            ),
+        ):
+            response = await route.post_astrbot_configs()
+
+        assert response["status"] == "error"
+        assert response["message"] == "配置文件 ID 无效"
+
+    @pytest.mark.asyncio
     async def test_save_rechecks_local_shell_sessions(self):
         from astrbot.core.computer import computer_client
         from astrbot.core.computer.booters.local import LocalShellComponent

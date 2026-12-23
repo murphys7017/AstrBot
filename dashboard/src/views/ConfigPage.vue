@@ -44,7 +44,7 @@
                 color="primary"
                 :disabled="!hasUnsavedChanges"
                 :aria-label="tm('actions.save')"
-                @click="updateConfig"
+                @click="updateConfig()"
               />
             </template>
           </v-tooltip>
@@ -616,6 +616,12 @@ export default {
         postData.conf_id = 'default';
         postData.system_config = true;
       } else {
+        if (typeof targetConfigId !== 'string' || !targetConfigId.trim()) {
+          this.save_message = this.messages.saveError;
+          this.save_message_snack = true;
+          this.save_message_success = "error";
+          return Promise.resolve({ success: false });
+        }
         postData.conf_id = targetConfigId;
       }
 

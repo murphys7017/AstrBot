@@ -1353,6 +1353,11 @@ class ConfigService(DashboardService):
         data = await request.json
         config = data.get("config", None)
         conf_id = data.get("conf_id", None)
+        if not isinstance(conf_id, str) or not conf_id.strip():
+            return Response().error("配置文件 ID 无效").__dict__
+        conf_id = conf_id.strip()
+        if not isinstance(config, dict):
+            return Response().error("配置内容无效").__dict__
         system_config = data.get("system_config") is True and conf_id == "default"
 
         try:
