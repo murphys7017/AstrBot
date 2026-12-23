@@ -314,25 +314,32 @@ async def test_responses_legacy_json_output_test_mode_is_consumed_before_payload
     )
 
 
-def test_response_request_options_drop_provider_only_abort_signal():
+def test_response_request_options_drop_provider_only_keys():
     provider = _provider()
     abort_signal = asyncio.Event()
 
     request = provider._request_options(
-        {"model": "gpt-5", "input": [], "abort_signal": abort_signal},
+        {
+            "model": "gpt-5",
+            "input": [],
+            "abort_signal": abort_signal,
+            "request_max_retries": 1,
+        },
         None,
         "auto",
     )
 
     assert "abort_signal" not in request
+    assert "request_max_retries" not in request
     assert "extra_body" not in request
 
 
-def test_response_request_options_drop_provider_only_abort_signal_from_custom_body():
+def test_response_request_options_drop_provider_only_keys_from_custom_body():
     provider = _provider()
     provider.provider_config = {
         "custom_extra_body": {
             "abort_signal": asyncio.Event(),
+            "request_max_retries": 1,
             "vendor_flag": True,
         }
     }
@@ -344,6 +351,7 @@ def test_response_request_options_drop_provider_only_abort_signal_from_custom_bo
     )
 
     assert "abort_signal" not in request
+    assert "request_max_retries" not in request
     assert request["extra_body"] == {"vendor_flag": True}
 
 

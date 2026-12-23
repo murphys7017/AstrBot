@@ -75,7 +75,7 @@ class Provider(AbstractProvider):
 
     # These values are used by AstrBot's orchestration layer and must never
     # cross the provider boundary as API or ``extra_body`` fields.
-    _PROVIDER_ONLY_REQUEST_KEYS = frozenset({"abort_signal"})
+    _PROVIDER_ONLY_REQUEST_KEYS = frozenset({"abort_signal", "request_max_retries"})
 
     def __init__(
         self,
@@ -299,10 +299,11 @@ class Provider(AbstractProvider):
         return dicts
 
     async def test(self, timeout: float = 45.0) -> None:
-        # Health checks should fail fast instead of retrying a broken endpoint.
+        # Provider adapters own their retry policy.  Do not pass orchestration
+        # options through text_chat: adapters may serialize unknown kwargs into
+        # the upstream request body.
         await asyncio.wait_for(
-            self.text_chat(prompt="REPLY `PONG` ONLY", request_max_retries=1),
-            timeout=timeout,
+            self.text_chat(prompt="REPLY `PONG` ONLY"), timeout=timeout
         )
 
 
