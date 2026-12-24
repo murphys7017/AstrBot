@@ -396,3 +396,32 @@ async def test_non_admin_can_send_temp_file(tmp_path, monkeypatch):
 
     assert "Message sent to session" in result
     ctx.context.context.send_message.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_send_message_file_url_uses_validated_file_component():
+    tool = SendMessageToUserTool()
+    ctx = _make_context(role="member", runtime="none")
+
+    for invalid_url in (
+        "data/file.txt",
+        "file:///etc/passwd",
+        "http:///file.txt",
+        "https://example.com:abc/file.txt",
+    ):
+        result = await tool.call(
+            ctx,
+            messages=[{"type": "file", "url": invalid_url}],
+        )
+        assert "not a valid url" in result
+    ctx.context.context.send_message.assert_not_called()
+
+    result = await tool.call(
+        ctx,
+        messages=[{"type": "file", "url": "HTTPS://example.com/report%201.pdf"}],
+    )
+
+    assert "Message sent to session" in result
+    sent_file = ctx.context.context.send_message.await_args.args[1].chain[0]
+    assert sent_file.url == "https://example.com/report%201.pdf"
+    assert sent_file.name == "report 1.pdf"

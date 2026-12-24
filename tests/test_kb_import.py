@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,13 +10,27 @@ from astrbot.core import LogBroker
 from astrbot.core.core_lifecycle import AstrBotCoreLifecycle
 from astrbot.core.db.sqlite import SQLiteDatabase
 from astrbot.core.exceptions import KnowledgeBaseUploadError
-from astrbot.core.knowledge_base.kb_helper import KBHelper
+from astrbot.core.knowledge_base.kb_helper import (
+    KBHelper,
+    RateLimiter,
+    _repair_and_translate_chunk_with_retry,
+)
 from astrbot.core.knowledge_base.models import KBDocument
 from astrbot.dashboard.password_state import set_dashboard_password_hashes
 from astrbot.dashboard.routes.knowledge_base import KnowledgeBaseRoute
 from astrbot.dashboard.server import AstrBotDashboard
 
 TEST_DASHBOARD_PASSWORD = "AstrbotTest123"
+
+
+class _RepairProvider:
+    def __init__(self, outputs: list[str]) -> None:
+        self.outputs = iter(outputs)
+        self.prompts: list[str] = []
+
+    async def text_chat(self, *, prompt: str, **_kwargs):
+        self.prompts.append(prompt)
+        return SimpleNamespace(completion_text=next(self.outputs))
 
 
 @pytest_asyncio.fixture(scope="module")
@@ -260,3 +275,77 @@ async def test_import_documents_invalid_input(app: Quart, authenticated_header: 
     data = await response.get_json()
     assert data["status"] == "error"
     assert "chunks 必须是非空字符串列表" in data["message"]
+
+
+@pytest.mark.asyncio
+async def test_kb_cleaning_retries_invalid_format_then_accepts_complete_blocks(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        "astrbot.core.knowledge_base.kb_helper.log_prompt_cache_cohort",
+        lambda *_args, **_kwargs: None,
+    )
+    provider = _RepairProvider(
+        [
+            "<repaired_text>partial</repaired_text> extra text",
+            "<repaired_text>first</repaired_text>"
+            "<repaired_text>second</repaired_text>",
+        ]
+    )
+
+    result = await _repair_and_translate_chunk_with_retry(
+        "source",
+        provider,
+        RateLimiter(0),
+    )
+
+    assert result == ["first", "second"]
+    assert len(provider.prompts) == 2
+    assert "FORMAT ERROR" in provider.prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_kb_cleaning_requires_exact_discard_marker(monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.knowledge_base.kb_helper.log_prompt_cache_cohort",
+        lambda *_args, **_kwargs: None,
+    )
+    provider = _RepairProvider(["Do not keep this <discard_chunk />"] * 5)
+
+    with pytest.raises(KnowledgeBaseUploadError, match="5 次尝试"):
+        await _repair_and_translate_chunk_with_retry(
+            "source",
+            provider,
+            RateLimiter(0),
+        )
+
+    assert len(provider.prompts) == 5
+
+
+@pytest.mark.asyncio
+async def test_kb_cleaning_accepts_standalone_discard_marker(monkeypatch):
+    monkeypatch.setattr(
+        "astrbot.core.knowledge_base.kb_helper.log_prompt_cache_cohort",
+        lambda *_args, **_kwargs: None,
+    )
+
+    result = await _repair_and_translate_chunk_with_retry(
+        "source",
+        _RepairProvider(["<discard_chunk />"]),
+        RateLimiter(0),
+    )
+
+    assert result == []
+
+
+@pytest.mark.asyncio
+async def test_kb_cleaning_requires_provider_when_enabled():
+    helper = object.__new__(KBHelper)
+
+    with pytest.raises(KnowledgeBaseUploadError, match="未指定清洗模型 Provider"):
+        await helper._clean_and_rechunk_content(
+            content="source",
+            url="https://example.com/source",
+            enable_cleaning=True,
+            cleaning_provider_id=None,
+        )

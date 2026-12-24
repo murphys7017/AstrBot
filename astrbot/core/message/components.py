@@ -30,6 +30,7 @@ import uuid
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 if sys.version_info >= (3, 14):
     from pydantic import BaseModel, Field
@@ -720,7 +721,11 @@ def _sanitize_file_component_name(name: str | None) -> str:
         return "file"
 
     normalized = str(name).replace("\\", "/")
-    basename = PurePosixPath(normalized).name.replace("\x00", "").strip()
+    basename = "".join(
+        char
+        for char in PurePosixPath(normalized).name
+        if ord(char) >= 0x20 and ord(char) != 0x7F
+    ).strip()
     for char in ':*?"<>|':
         basename = basename.replace(char, "_")
     if basename in {"", ".", ".."}:
@@ -739,6 +744,34 @@ class File(BaseMessageComponent):
     def __init__(self, name: str, file: str = "", url: str = "") -> None:
         """文件消息段。"""
         super().__init__(name=name, file_=file, url=url)
+
+    @staticmethod
+    def fromURL(url: str, name: str = "") -> "File":
+        """Construct a File component from a validated HTTP(S) URL."""
+        if not isinstance(url, str):
+            raise ValueError("not a valid url: expected an HTTP or HTTPS URL")
+        normalized_url = url.strip()
+        if any(
+            char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F
+            for char in normalized_url
+        ):
+            raise ValueError(
+                "not a valid url: file url must not contain whitespace or control characters"
+            )
+        try:
+            parsed = urlsplit(normalized_url)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError(f"not a valid url: {exc}") from exc
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(
+                "not a valid url: file url must be an http:// or https:// URL "
+                "with a valid hostname (use path for local or sandbox files)"
+            )
+        if not normalized_url.startswith(f"{parsed.scheme}://"):
+            normalized_url = f"{parsed.scheme}:{normalized_url.partition(':')[2]}"
+        resolved_name = name or _sanitize_file_component_name(unquote(parsed.path))
+        return File(name=resolved_name, url=normalized_url)
 
     @property
     def file(self) -> str:

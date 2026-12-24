@@ -83,6 +83,53 @@ async def test_qq_webhook_callback_accepts_unsigned_validation():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        "not-a-dict",
+        {},
+        {"event_ts": 1710000000, "plain_token": "plain-token"},
+        {"event_ts": "1710000000", "plain_token": '{"op":0}'},
+        {"event_ts": "1710000000\n", "plain_token": "plain-token"},
+        {"event_ts": "1710000000", "plain_token": "plain-token\n"},
+        {"event_ts": "1" * 17, "plain_token": "plain-token"},
+        {"event_ts": "1710000000", "plain_token": "a" * 129},
+    ],
+)
+async def test_qq_webhook_validation_rejects_malformed_payloads(payload):
+    webhook = object.__new__(QQOfficialWebhook)
+    webhook.secret = "test-secret"
+    body = json.dumps({"op": 13, "d": payload}, separators=(",", ":")).encode()
+
+    result = await webhook.handle_callback(FakeRequest(body))
+
+    assert result == ({"error": "Invalid validation payload"}, 400)
+
+
+@pytest.mark.asyncio
+async def test_qq_webhook_callback_rejects_invalid_utf8_json():
+    webhook = object.__new__(QQOfficialWebhook)
+    webhook.secret = "test-secret"
+
+    result = await webhook.handle_callback(FakeRequest(b"\xff"))
+
+    assert result == ({"error": "Invalid JSON"}, 400)
+
+
+@pytest.mark.asyncio
+async def test_qq_webhook_float_opcode_cannot_bypass_signature():
+    webhook = object.__new__(QQOfficialWebhook)
+    webhook.secret = "test-secret"
+
+    result = await webhook.handle_callback(
+        FakeRequest(b'{"op":13.0,"d":{"event_ts":"1","plain_token":"token"}}')
+    )
+
+    assert result == ({"error": "Invalid signature"}, 401)
+
+
+@pytest.mark.asyncio
 async def test_qq_webhook_callback_lazily_creates_botpy_connection():
     secret = "test-secret"
     timestamp = "1710000000"

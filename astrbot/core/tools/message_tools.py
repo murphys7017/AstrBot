@@ -4,7 +4,6 @@ import shlex
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from pydantic import Field
 from pydantic.dataclasses import dataclass
@@ -290,8 +289,7 @@ class SendMessageToUserTool(FunctionTool[AstrAgentContext]):
                         name = os.path.basename(path) or "file"
                         components.append(Comp.File(name=name, file=local_path))
                     elif url:
-                        name = os.path.basename(unquote(urlsplit(url).path)) or "file"
-                        components.append(Comp.File(name=name, url=url))
+                        components.append(Comp.File.fromURL(url=url))
                     else:
                         return f"error: messages[{idx}] must include path or url for file component."
                 elif msg_type == "mention_user":

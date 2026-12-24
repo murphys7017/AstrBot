@@ -1,3 +1,4 @@
+import asyncio
 import random
 import re
 import time
@@ -58,6 +59,37 @@ class ResultDecorateStage(Stage):
     async def initialize(self, ctx: PipelineContext) -> None:
         self.ctx = ctx
         self.pre_output_processor = ctx.pre_output_processor or PreOutputProcessor()
+
+    async def _render_text_image(
+        self,
+        text: str,
+        policy: _OutputDecorationPolicy,
+    ) -> Image | None:
+        if len(text) <= policy.t2i_word_threshold:
+            return None
+
+        started = time.monotonic()
+        url = await html_renderer.render_t2i(
+            text,
+            return_url=True,
+            use_network=policy.t2i_use_network,
+            template_name=policy.t2i_active_template,
+        )
+        if time.monotonic() - started > 3:
+            logger.warning(
+                "Text-to-image rendering took more than 3 seconds. Disable "
+                "text-to-image mode in the WebUI if it is too slow."
+            )
+        if not url:
+            return None
+
+        if url.startswith("http"):
+            return Image.fromURL(url)
+
+        if policy.t2i_use_file_service and policy.callback_api_base:
+            token = await file_token_service.register_file(url)
+            return Image.fromURL(f"{policy.callback_api_base}/api/file/{token}")
+        return Image.fromFileSystem(url)
 
     @staticmethod
     def _coerce_int(value: object, *, default: int, minimum: int = 0) -> int:
@@ -320,6 +352,8 @@ class ResultDecorateStage(Stage):
 
             if should_attempt_tts:
                 new_chain = []
+                dual_audio_indices: set[int] = set()
+                tts_failed = False
                 turn_id = str(
                     event.get_extra("_turn_id")
                     or event.message_obj.message_id
@@ -350,6 +384,8 @@ class ResultDecorateStage(Stage):
                                 "audio_present=%s",
                                 bool(tts_result.audio_path),
                             )
+                            if policy.tts_dual_output:
+                                dual_audio_indices.add(len(new_chain))
                             new_chain.append(
                                 Record(
                                     file=tts_result.delivered_file,
@@ -372,6 +408,7 @@ class ResultDecorateStage(Stage):
                                     )
                                 )
                         except VoiceServiceError as exc:
+                            tts_failed = True
                             if exc.reason == "provider_unavailable":
                                 logger.warning(
                                     f"会话 {event.unified_msg_origin} 未配置文本转语音模型。",
@@ -393,6 +430,7 @@ class ResultDecorateStage(Stage):
                                 )
                             )
                         except Exception:
+                            tts_failed = True
                             logger.error(traceback.format_exc())
                             logger.error("TTS 输出物化失败，保留文本输出。")
                             new_chain.append(comp)
@@ -400,10 +438,70 @@ class ResultDecorateStage(Stage):
                         new_chain.append(comp)
                 result.chain = new_chain
 
-            # 文本转图片
-            elif (
-                result.use_t2i_ is None and policy.t2i_enabled
-            ) or result.use_t2i_:
+            use_t2i = (
+                policy.t2i_enabled
+                if result.use_t2i_ is None
+                else result.use_t2i_
+            )
+            if (
+                use_t2i
+                and should_attempt_tts
+                and policy.tts_dual_output
+                and dual_audio_indices
+                and not tts_failed
+            ):
+                rendered_chain = []
+                pending: list[Record | Plain] = []
+                records_to_relabel: list[Record] = []
+                render_start = time.monotonic()
+
+                async def flush_dual_text() -> None:
+                    if not pending:
+                        return
+                    records = [item for item in pending if isinstance(item, Record)]
+                    text_parts = [item for item in pending if isinstance(item, Plain)]
+                    text = "".join("\n\n" + item.text for item in text_parts)
+                    image = await self._render_text_image(text, policy)
+                    if image is None:
+                        rendered_chain.extend(pending)
+                    else:
+                        rendered_chain.extend(records)
+                        rendered_chain.append(image)
+                        if event.get_platform_name() == "kook":
+                            records_to_relabel.extend(records)
+                    pending.clear()
+
+                try:
+                    timeout = 3.0 if policy.t2i_use_network else None
+                    async with asyncio.timeout(timeout):
+                        for index, comp in enumerate(result.chain):
+                            if index in dual_audio_indices:
+                                pending.append(comp)
+                            elif pending and isinstance(comp, Plain):
+                                pending.append(comp)
+                            else:
+                                await flush_dual_text()
+                                rendered_chain.append(comp)
+                        await flush_dual_text()
+                except TimeoutError:
+                    logger.warning(
+                        "Text-to-image rendering timed out. Keeping the original reply."
+                    )
+                except Exception:
+                    logger.exception(
+                        "Text-to-image conversion failed. Keeping the original reply."
+                    )
+                else:
+                    if time.monotonic() - render_start > 3:
+                        logger.warning(
+                            "Text-to-image rendering took more than 3 seconds."
+                        )
+                    for record in records_to_relabel:
+                        record.text = "Voice"
+                    result.chain = rendered_chain
+
+            # Text-to-image for replies without speech synthesis.
+            elif use_t2i and not should_attempt_tts:
                 parts = []
                 for comp in result.chain:
                     if isinstance(comp, Plain):
@@ -412,34 +510,13 @@ class ResultDecorateStage(Stage):
                         break
                 plain_str = "".join(parts)
                 if plain_str and len(plain_str) > policy.t2i_word_threshold:
-                    render_start = time.time()
                     try:
-                        url = await html_renderer.render_t2i(
-                            plain_str,
-                            return_url=True,
-                            use_network=policy.t2i_use_network,
-                            template_name=policy.t2i_active_template,
-                        )
+                        image = await self._render_text_image(plain_str, policy)
                     except Exception:
                         logger.error("文本转图片失败，使用文本发送。")
                         return
-                    if time.time() - render_start > 3:
-                        logger.warning(
-                            "文本转图片耗时超过了 3 秒，如果觉得很慢可以在 WebUI 中关闭文本转图片模式。",
-                        )
-                    if url:
-                        if url.startswith("http"):
-                            result.chain = [Image.fromURL(url)]
-                        elif (
-                            policy.t2i_use_file_service
-                            and policy.callback_api_base
-                        ):
-                            token = await file_token_service.register_file(url)
-                            url = f"{policy.callback_api_base}/api/file/{token}"
-                            logger.debug("Text-to-image file registered")
-                            result.chain = [Image.fromURL(url)]
-                        else:
-                            result.chain = [Image.fromFileSystem(url)]
+                    if image is not None:
+                        result.chain = [image]
 
             # 触发转发消息
             if event.get_platform_name() == "aiocqhttp":

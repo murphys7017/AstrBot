@@ -17,6 +17,7 @@ from astrbot.core.provider.sources.deepseek_source import ProviderDeepSeek
 from astrbot.core.provider.sources.groq_source import ProviderGroq
 from astrbot.core.provider.sources.ollama_source import ProviderOllamaNative
 from astrbot.core.provider.sources.openai_source import ProviderOpenAIOfficial
+from astrbot.core.provider.sources.openrouter_source import ProviderOpenRouter
 from astrbot.core.utils.image_materializer import (
     ImageMaterializationError,
     MaterializedImage,
@@ -48,6 +49,50 @@ def _make_provider(overrides: dict | None = None) -> ProviderOpenAIOfficial:
         provider_config=provider_config,
         provider_settings={},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "extra_body", "expected"),
+    [
+        ("anthropic/claude-sonnet-4", {}, {"type": "ephemeral"}),
+        (
+            "anthropic/claude-sonnet-4",
+            {"cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            {"type": "ephemeral", "ttl": "1h"},
+        ),
+        ("anthropic/claude-sonnet-4", {"cache_control": None}, None),
+        (
+            "openai/gpt-4o",
+            {"extra_body": {"model": "anthropic/claude-sonnet-4"}},
+            {"type": "ephemeral"},
+        ),
+        ("openai/gpt-4o", {}, None),
+    ],
+)
+async def test_openrouter_anthropic_cache_control_preserves_overrides(
+    model: str,
+    extra_body: dict,
+    expected: dict | None,
+):
+    provider = ProviderOpenRouter(
+        {
+            "id": "test-openrouter",
+            "type": "openrouter_chat_completion",
+            "model": model,
+            "key": ["test-key"],
+            "api_base": "https://openrouter.ai/api/v1",
+        },
+        {},
+    )
+    payloads = {"model": model}
+    try:
+        provider._apply_provider_specific_request_overrides(payloads, extra_body)
+        assert extra_body.get("cache_control") == expected
+        if expected is None:
+            assert "cache_control" not in extra_body
+    finally:
+        await provider.terminate()
 
 
 def test_normalize_content_keeps_invalid_python_literal_text():
