@@ -32,6 +32,10 @@ def _make_adapter() -> MisskeyPlatformAdapter:
             [("plain", "https://example.com/@astrbot and `@astrbot`")],
         ),
         (
+            "https://example.com/path;@astrbot",
+            [("plain", "https://example.com/path;@astrbot")],
+        ),
+        (
             "@astrbot@MISSKEY.EXAMPLE help",
             [("at", "bot-id"), ("plain", " help")],
         ),
@@ -95,6 +99,9 @@ def test_misskey_mention_detection_ignores_urls_and_remote_users():
 
     assert not adapter._is_bot_mentioned(
         {"text": "https://example.com/@astrbot", "mentions": []}
+    )
+    assert not adapter._is_bot_mentioned(
+        {"text": "https://example.com/path;@astrbot", "mentions": []}
     )
     assert not adapter._is_bot_mentioned(
         {"text": "@astrbot@other.example", "mentions": []}

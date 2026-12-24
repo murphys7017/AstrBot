@@ -15,7 +15,7 @@ _MFM_PROTECTED_TOKEN = re.compile(
     r"|`[^`\n]*`"
     r"|<plain>.*?</plain>"
     r"|!?\[[^\]\n]+\]\([^)\n]*\)"
-    r"|https?://[A-Za-z0-9_/:%#@$&?!~=+.,-]+",
+    r"|https?://[^\s<>]+",
     re.DOTALL | re.IGNORECASE,
 )
 
