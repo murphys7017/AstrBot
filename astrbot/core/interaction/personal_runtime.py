@@ -55,7 +55,6 @@ from .observation_inbox import (
     ObservationAdmissionResult,
     ObservationBatch,
     ObservationInbox,
-    ObservationMaterial,
 )
 from .persona_domain import (
     PersonaDefinition,
@@ -548,12 +547,6 @@ class PlatformEventSubmission:
 
     def set_provider_request(self, request: ProviderRequest) -> None:
         self._reservation.turn.provider_request = request
-
-    async def evaluate_reading_policy(
-        self, observation: RuntimeObservation
-    ) -> tuple[ObservationGateReason, PersonalPolicyEvaluation | None]:
-        runtime = await self._manager._bind_pending_submission(self._reservation)
-        return await runtime.evaluate_reading_policy(observation)
 
     async def admit(
         self,
@@ -1299,60 +1292,6 @@ class PersonalSessionRuntime:
             # Retrieve any exception even when invalidation won the race.
             if task.done() and not task.cancelled():
                 task.exception()
-
-    async def evaluate_reading_policy(
-        self, observation: RuntimeObservation
-    ) -> tuple[ObservationGateReason, PersonalPolicyEvaluation | None]:
-        """Evaluate a displayed passage without acquiring the output turn lease."""
-        if (
-            self.cleanup_blocked
-            or self.turn_lock.locked()
-            or self.bound_turn_count > 1
-            or (
-                self.observation_evaluation_task is not None
-                and not self.observation_evaluation_task.done()
-            )
-        ):
-            return ObservationGateReason.RUNTIME_BUSY, None
-        evaluated_at = time.time()
-        state = self.state.snapshot()
-        batch = ObservationBatch.create(
-            runtime_key=self.key,
-            opened_at=observation.occurred_at,
-            closed_at=evaluated_at,
-            observations=(observation,),
-            material_by_observation_id={
-                observation.observation_id: ObservationMaterial(
-                    revision=state.last_settled_material_revision + 1,
-                    occurred_at=observation.occurred_at,
-                ),
-            },
-        )
-        settings = self.observation_gate_settings
-        features = ObservationFeatureBuilder.build(
-            batch,
-            state=state,
-            runtime_busy=False,
-            settings=settings,
-            evaluated_at=evaluated_at,
-        )
-        gate = DeterministicObservationGate.evaluate(
-            batch,
-            state=state,
-            features=features,
-            settings=settings,
-            evaluated_at=evaluated_at,
-        )
-        if gate.disposition is not ObservationGateDisposition.EVALUATE:
-            return gate.reason_code, None
-        evaluation = await self._call_personal_policy(
-            batch,
-            gate_result=gate,
-            state_snapshot=state,
-        )
-        if evaluation is not None:
-            self._record_personal_policy_evaluation(evaluation)
-        return gate.reason_code, evaluation
 
     async def _call_personal_policy(
         self,

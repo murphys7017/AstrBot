@@ -398,9 +398,15 @@ class ConversationHistoryCollector(ContextCollectorInterface):
         if not turns:
             return None
 
+        # Only the reading feature can scope comments to a material and position.
+        # Exclude them before checkpointing; a comments-only history is still
+        # authoritative and must not fall back to unscoped request contexts.
         return {
             "source": source_name,
-            "turns": turns,
+            "turns": [
+                turn for turn in turns
+                if turn.get("assistant_source") != "reading_commentary"
+            ],
         }
 
     @staticmethod

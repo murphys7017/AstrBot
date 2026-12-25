@@ -71,10 +71,7 @@ if TYPE_CHECKING:
     from astrbot.core.execution_ledger import CoreExecutionLedger
     from astrbot.core.interaction.effects import PersonaEffectSpec
     from astrbot.core.interaction.observation import RuntimeObservation
-    from astrbot.core.interaction.plugin_commentary import (
-        PluginCommentaryResult,
-        ReadingInvitation,
-    )
+    from astrbot.core.interaction.plugin_commentary import PluginCommentaryResult
     from astrbot.core.interaction.runtime_sensor import RuntimeObservationSensorHandle
 
     from .base import Star
@@ -1014,11 +1011,10 @@ class Context:
         title: str,
         text: str,
         preceding: str = "",
-        automatic: bool = False,
+        played_comments: tuple[str, ...] = (),
         claim_output: Callable[[], bool] | None = None,
-        invitation: ReadingInvitation | None = None,
     ) -> PluginCommentaryResult:
-        """Queue public Persona commentary, optionally gated by Personal Policy."""
+        """Submit a plugin-selected passage for Persona expression and playback confirmation."""
         from astrbot.core.interaction.plugin_commentary import submit_plugin_commentary
 
         return await submit_plugin_commentary(
@@ -1030,9 +1026,8 @@ class Context:
             title=title,
             text=text,
             preceding=preceding,
-            automatic=automatic,
+            played_comments=played_comments,
             claim_output=claim_output,
-            invitation=invitation,
         )
 
     def set_proactive_message_dispatcher(
