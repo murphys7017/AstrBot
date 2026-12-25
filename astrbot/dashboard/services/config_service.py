@@ -3,6 +3,7 @@ import copy
 import inspect
 import os
 import traceback
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ from astrbot.core.utils.astrbot_path import (
 )
 from astrbot.core.utils.llm_metadata import LLM_METADATAS
 from astrbot.core.utils.webhook_utils import ensure_platform_webhook_config
-from astrbot.dashboard.asgi_runtime import request
+from astrbot.dashboard.asgi_runtime import g, request
 
 from .base import DashboardService, Response, ServiceContext
 from .provider_output_test import (
@@ -49,6 +50,90 @@ from .util import (
 )
 
 MAX_FILE_BYTES = 500 * 1024 * 1024
+
+
+_REDACTED_DASHBOARD_SECRET_KEYS = (
+    "password",
+    "pbkdf2_password",
+    "jwt_secret",
+)
+_PRESERVED_DASHBOARD_STATE_KEYS = (
+    "username",
+    "password",
+    "pbkdf2_password",
+    "password_storage_upgraded",
+    "password_change_required",
+    "onboarding_pending",
+    "jwt_secret",
+)
+
+
+def _is_api_key_request() -> bool:
+    """Return whether the current dashboard request was authenticated by API key."""
+    try:
+        return bool(g.get("api_key_id"))
+    except (LookupError, RuntimeError):
+        return False
+
+
+def _sanitize_config_for_response(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a detached config copy without dashboard credentials."""
+    sanitized = copy.deepcopy(dict(config))
+    dashboard = sanitized.get("dashboard")
+    if isinstance(dashboard, dict):
+        for key in _REDACTED_DASHBOARD_SECRET_KEYS:
+            if key in dashboard:
+                dashboard[key] = ""
+    return sanitized
+
+
+def _dashboard_changed_for_api_key(
+    current_config: Mapping[str, Any],
+    submitted_config: Mapping[str, Any],
+) -> bool:
+    """Return whether an API key payload attempts to modify dashboard settings."""
+    if "dashboard" not in submitted_config:
+        return False
+    submitted_dashboard = submitted_config["dashboard"]
+    current_dashboard = current_config.get("dashboard")
+    if not isinstance(current_dashboard, dict):
+        return submitted_dashboard != current_dashboard
+    if not isinstance(submitted_dashboard, dict):
+        return True
+    redacted_current = _sanitize_config_for_response(
+        {"dashboard": current_dashboard}
+    )["dashboard"]
+    return submitted_dashboard not in (redacted_current, current_dashboard)
+
+
+def _restore_preserved_dashboard_fields(
+    target_config: dict[str, Any],
+    current_config: Mapping[str, Any],
+) -> None:
+    """Restore dashboard fields owned by the server after a client save."""
+    current_dashboard = current_config.get("dashboard")
+    if not isinstance(current_dashboard, dict):
+        target_config.pop("dashboard", None)
+        return
+
+    target_dashboard = target_config.get("dashboard")
+    merged_dashboard = copy.deepcopy(current_dashboard)
+    if isinstance(target_dashboard, dict):
+        merged_dashboard.update(target_dashboard)
+    for key in _PRESERVED_DASHBOARD_STATE_KEYS:
+        if key in current_dashboard:
+            merged_dashboard[key] = copy.deepcopy(current_dashboard[key])
+        else:
+            merged_dashboard.pop(key, None)
+    target_config["dashboard"] = merged_dashboard
+
+
+def _normalize_config_id(value: Any) -> str | None:
+    """Normalize a server supplied profile ID before using it as a mapping key."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
 
 
 def try_cast(value: Any, type_: str):
@@ -774,7 +859,7 @@ class ConfigService(DashboardService):
     async def get_default_config(self):
         """Return the profile template without system-only settings."""
         metadata = ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3)
-        profile_config = copy.deepcopy(DEFAULT_CONFIG)
+        profile_config = _sanitize_config_for_response(DEFAULT_CONFIG)
         profile_config.pop("core_executor", None)
         return Response().ok(
             {"config": profile_config, "metadata": metadata}
@@ -810,14 +895,14 @@ class ConfigService(DashboardService):
 
         try:
             if system_config:
-                abconf = self.acm.confs["default"]
+                abconf = _sanitize_config_for_response(self.acm.confs["default"])
                 metadata = ConfigMetadataI18n.convert_to_i18n_keys(
                     CONFIG_METADATA_3_SYSTEM
                 )
                 return Response().ok({"config": abconf, "metadata": metadata}).__dict__
             if abconf_id is None:
                 raise ValueError("abconf_id cannot be None")
-            abconf = copy.deepcopy(dict(self.acm.confs[abconf_id]))
+            abconf = _sanitize_config_for_response(self.acm.confs[abconf_id])
             abconf.pop("core_executor", None)
             metadata = ConfigMetadataI18n.convert_to_i18n_keys(CONFIG_METADATA_3)
             return Response().ok({"config": abconf, "metadata": metadata}).__dict__
@@ -1352,18 +1437,27 @@ class ConfigService(DashboardService):
     async def post_astrbot_configs(self):
         data = await request.json
         config = data.get("config", None)
-        conf_id = data.get("conf_id", None)
-        if not isinstance(conf_id, str) or not conf_id.strip():
+        conf_id = _normalize_config_id(data.get("conf_id"))
+        if conf_id is None:
             return Response().error("配置文件 ID 无效").__dict__
-        conf_id = conf_id.strip()
         if not isinstance(config, dict):
             return Response().error("配置内容无效").__dict__
         system_config = data.get("system_config") is True and conf_id == "default"
 
         try:
+            if conf_id not in self.acm.confs:
+                raise ValueError(f"配置文件 {conf_id} 不存在")
+            current_config = self.acm.confs[conf_id]
+            if _is_api_key_request() and _dashboard_changed_for_api_key(
+                current_config, config
+            ):
+                return Response().error(
+                    "API Key 不能修改 Dashboard 配置"
+                ).__dict__
+            config = copy.deepcopy(config)
+            _restore_preserved_dashboard_fields(config, current_config)
             old_memory_config = None
-            if conf_id in self.acm.confs:
-                old_memory_config = copy.deepcopy(self.acm.confs[conf_id].get("memory"))
+            old_memory_config = copy.deepcopy(current_config.get("memory"))
 
             # 不更新 provider_sources, provider, platform
             # 这些配置有单独的接口进行更新。必须从当前目标配置保留，
@@ -1876,7 +1970,7 @@ class ConfigService(DashboardService):
 
         return {
             "metadata": metadata,
-            "config": config,
+            "config": _sanitize_config_for_response(config),
             "platform_i18n_translations": platform_i18n_translations,
         }
 

@@ -415,10 +415,7 @@ export default {
       await this.syncConfigStateFromRoute(newVal);
     },
     initialConfigId(newVal) {
-      if (!newVal) {
-        return;
-      }
-      if (this.selectedConfigID !== newVal) {
+      if (newVal) {
         this.getConfigInfoList(newVal);
       }
     }
@@ -440,7 +437,6 @@ export default {
       save_message_snack: false,
       save_message: "",
       save_message_success: "",
-      configContentKey: 0,
       configLoadId: 0,
       configListId: 0,
       codeEditorLoadId: null,
@@ -454,7 +450,6 @@ export default {
 
       // 多配置文件管理
       selectedConfigID: null, // 用于存储当前选中的配置项信息
-      currentConfigId: null, // 跟踪当前正在编辑的配置id
       configInfoList: [],
       configFormData: {
         name: '',
@@ -564,16 +559,18 @@ export default {
     },
     getConfig(abconf_id) {
       const loadId = ++this.configLoadId;
-      const configId = abconf_id || this.selectedConfigID;
+      const configId = this.normalizeConfigId(abconf_id || this.selectedConfigID);
       this.codeEditorDialog = false;
       this.codeEditorLoadId = null;
-      this.fetched = false
+      this.fetched = false;
       const params = {};
 
       if (this.isSystemConfig) {
         params.system_config = '1';
-      } else {
+      } else if (configId) {
         params.id = configId;
+      } else {
+        return;
       }
 
       axios.get('/api/config/abconf', {
@@ -582,17 +579,12 @@ export default {
         if (loadId !== this.configLoadId) return;
         this.config_data = res.data.data.config;
         this.lastSavedConfigSnapshot = this.getConfigSnapshot(this.config_data);
-        this.fetched = true
+        this.fetched = true;
         this.metadata = this.projectConfigMetadata(res.data.data.metadata);
-        this.configContentKey += 1;
-        // 获取配置后更新
-          this.$nextTick(() => {
-            if (loadId !== this.configLoadId) return;
-            this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
-            if (!this.isSystemConfig) {
-              this.currentConfigId = abconf_id || this.selectedConfigID;
-            }
-          });
+        this.$nextTick(() => {
+          if (loadId !== this.configLoadId) return;
+          this.originalConfigData = JSON.parse(JSON.stringify(this.config_data));
+        });
       }).catch((err) => {
         if (loadId !== this.configLoadId) return;
         this.save_message = this.messages.loadError;
@@ -607,6 +599,7 @@ export default {
       if (!this.fetched) return;
       const loadId = this.configLoadId;
       const savedConfig = JSON.parse(JSON.stringify(this.config_data));
+      const normalizedTargetConfigId = this.normalizeConfigId(targetConfigId);
 
       const postData = {
         config: savedConfig,
@@ -616,13 +609,13 @@ export default {
         postData.conf_id = 'default';
         postData.system_config = true;
       } else {
-        if (typeof targetConfigId !== 'string' || !targetConfigId.trim()) {
+        if (!normalizedTargetConfigId) {
           this.save_message = this.messages.saveError;
           this.save_message_snack = true;
           this.save_message_success = "error";
           return Promise.resolve({ success: false });
         }
-        postData.conf_id = targetConfigId;
+        postData.conf_id = normalizedTargetConfigId;
       }
 
       return axios.post('/api/config/astrbot/update', postData).then(async (res) => {
@@ -731,11 +724,17 @@ export default {
           this.getConfig(this.selectedConfigID);
         });
       } else {
+        const normalizedValue = this.normalizeConfigId(value);
+        if (!normalizedValue) {
+          return;
+        }
         // 检查是否有未保存的更改
         if (this.hasUnsavedChanges) {
           const loadId = this.configLoadId;
           // 获取之前正在编辑的配置id
-          const prevConfigId = this.isSystemConfig ? 'default' : (this.currentConfigId || this.selectedConfigID || 'default');
+          const prevConfigId = this.isSystemConfig
+            ? 'default'
+            : (this.normalizeConfigId(this.selectedConfigID) || 'default');
           const message = this.tm('unsavedChangesWarning.switchConfig');
           const saveAndSwitch = await this.$refs.unsavedChangesDialog?.open({
             title: this.tm('unsavedChangesWarning.dialogTitle'),
@@ -757,8 +756,8 @@ export default {
             ) return;
           }
         }
-        this.selectedConfigID = value;
-        this.getConfig(value);
+        this.selectedConfigID = normalizedValue;
+        this.getConfig(normalizedValue);
       }
     },
     setConfigFormState({ mode = 'create', config = null, visible = true } = {}) {
@@ -979,6 +978,15 @@ export default {
     },
     getConfigSnapshot(config) {
       return JSON.stringify(config ?? {});
+    },
+    normalizeConfigId(value) {
+      if (typeof value === 'string') {
+        return value.trim() || null;
+      }
+      if (value && typeof value === 'object' && typeof value.id === 'string') {
+        return value.id.trim() || null;
+      }
+      return null;
     }
   },
 }

@@ -211,7 +211,9 @@ def _build_apply_sync_command() -> str:
     """
     script = f"""
 import json
+import re
 import shutil
+import stat
 import zipfile
 from pathlib import Path
 
@@ -228,6 +230,53 @@ def remove_tree(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
     else:
         path.unlink(missing_ok=True)
+
+
+def safe_extract(archive: zipfile.ZipFile, destination: Path) -> None:
+    destination = destination.resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    members = archive.infolist()
+    if len(members) > 50000:
+        raise ValueError("skills archive contains too many entries")
+    total_size = 0
+    for member in members:
+        name = member.filename.replace("\\\\", "/")
+        parts = [part for part in name.split("/") if part not in ("", ".")]
+        if (
+            not parts
+            or name.startswith("/")
+            or re.match(r"^[A-Za-z]:", name)
+            or ".." in parts
+            or any(ord(ch) < 32 for part in parts for ch in part)
+            or stat.S_IFMT(member.external_attr >> 16)
+            not in (0, stat.S_IFREG, stat.S_IFDIR)
+        ):
+            raise ValueError(f"unsafe skills archive path: {{member.filename!r}}")
+        target = destination.joinpath(*parts)
+        if not target.resolve().is_relative_to(destination):
+            raise ValueError(
+                f"skills archive path escapes root: {{member.filename!r}}"
+            )
+        if member.is_dir() or name.endswith("/"):
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if member.file_size > 256 * 1024 * 1024:
+            raise ValueError(
+                f"skills archive entry is too large: {{member.filename!r}}"
+            )
+        total_size += member.file_size
+        if total_size > 1024 * 1024 * 1024:
+            raise ValueError("skills archive is too large")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(member, "r") as source, target.open("wb") as output:
+            copied = 0
+            while chunk := source.read(65536):
+                copied += len(chunk)
+                if copied > 256 * 1024 * 1024:
+                    raise ValueError(
+                        f"skills archive entry is too large: {{member.filename!r}}"
+                    )
+                output.write(chunk)
 
 
 def load_managed_skills() -> list[str]:
@@ -258,7 +307,7 @@ if zip_path.exists():
     remove_tree(tmp_extract)
     tmp_extract.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(tmp_extract)
+        safe_extract(zf, tmp_extract)
     for entry in sorted(tmp_extract.iterdir()):
         if not entry.is_dir():
             continue

@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from astrbot.core import logger
+from astrbot.core.utils.archive import safe_extract_zip
 from astrbot.core.utils.astrbot_path import (
     get_astrbot_data_path,
     get_astrbot_plugin_path,
@@ -839,11 +840,11 @@ class SkillManager:
                     )
 
             with tempfile.TemporaryDirectory(dir=get_astrbot_temp_path()) as tmp_dir:
-                for member in zf.infolist():
-                    member_name = member.filename.replace("\\", "/")
-                    if not member_name or _is_ignored_zip_entry(member_name):
-                        continue
-                    zf.extract(member, tmp_dir)
+                safe_extract_zip(
+                    zf,
+                    Path(tmp_dir),
+                    entry_filter=lambda name: not _is_ignored_zip_entry(name),
+                )
 
                 if root_mode:
                     archive_hint = _normalize_skill_name(

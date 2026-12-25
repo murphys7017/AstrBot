@@ -24,6 +24,29 @@ from .platform import AstrMessageEvent
 
 MAX_PENDING_EVENTS = 1024
 MAX_CONCURRENT_PIPELINES = 64
+_VISIBLE_TURN_CLOSE_TIMEOUT = 2.0
+
+
+async def _close_visible_turn(event: AstrMessageEvent) -> None:
+    """Close a queued or abandoned visible turn when no scheduler can do it."""
+    requires_completion = getattr(event, "requires_visible_turn_completion", None)
+    complete = getattr(event, "complete_visible_turn", None)
+    if (
+        not callable(requires_completion)
+        or not requires_completion()
+        or not callable(complete)
+        or event.get_extra("_visible_turn_completion_sent", False)
+    ):
+        return
+    try:
+        async with asyncio.timeout(_VISIBLE_TURN_CLOSE_TIMEOUT):
+            await asyncio.shield(complete())
+    except Exception:
+        logger.warning(
+            "Failed to close abandoned visible turn for %s.",
+            getattr(event, "unified_msg_origin", "<unknown>"),
+            exc_info=True,
+        )
 
 
 class EventBus:
@@ -133,6 +156,7 @@ class EventBus:
                     logger.error(
                         f"PipelineScheduler not found for id: {conf_id}, event ignored."
                     )
+                    await _close_visible_turn(event)
                     if callable(record_trace):
                         record_trace(
                             "pipeline_complete",
@@ -162,11 +186,27 @@ class EventBus:
             return
 
         self._accepting_events = False
+        dropped_events: list[AstrMessageEvent] = []
+        while True:
+            try:
+                dropped_events.append(self.event_queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        for event in dropped_events:
+            trace = getattr(event, "trace", None)
+            record_trace = getattr(trace, "record", None)
+            if callable(record_trace):
+                record_trace("pipeline_complete", status="cancelled")
         pending_tasks = list(self._pending_tasks)
         for task in pending_tasks:
             task.cancel()
         if pending_tasks:
             await asyncio.gather(*pending_tasks, return_exceptions=True)
+        if dropped_events:
+            await asyncio.gather(
+                *(_close_visible_turn(event) for event in dropped_events),
+                return_exceptions=True,
+            )
         self._stopped = True
 
     def _on_task_done(self, task: asyncio.Task) -> None:

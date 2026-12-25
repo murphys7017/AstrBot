@@ -1,10 +1,14 @@
+import asyncio
 import json
+import sqlite3
 import typing as T
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import CursorResult, Row, Text, cast, literal
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, delete, desc, func, or_, select, text, update
 
@@ -36,6 +40,9 @@ from astrbot.core.sentinels import NOT_GIVEN
 
 TxResult = T.TypeVar("TxResult")
 CRON_FIELD_NOT_SET = object()
+SQLITE_WRITE_TIMEOUT = 30.0
+SQLITE_BUSY_TIMEOUT_MS = 30_000
+WRITE_TIMEOUT_MESSAGE = "Timed out acquiring the SQLite write transaction"
 
 
 def _escape_like(value: str) -> str:
@@ -65,7 +72,77 @@ class SQLiteDatabase(BaseDatabase):
         self.db_path = db_path
         self.DATABASE_URL = f"sqlite+aiosqlite:///{db_path}"
         self.inited = False
+        self._write_lock = asyncio.Lock()
         super().__init__()
+
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Serialize SQLite writers and retry only writer-lock acquisition."""
+        if not self.inited:
+            async with self._write_lock:
+                if not self.inited:
+                    await self.initialize()
+                    self.inited = True
+
+        last_error: list[OperationalError] = []
+        async with AsyncExitStack() as stack:
+            try:
+                async with asyncio.timeout(SQLITE_WRITE_TIMEOUT):
+                    await stack.enter_async_context(self._write_lock)
+                    session = await stack.enter_async_context(
+                        super().write_transaction()
+                    )
+                    await self._begin_immediate(session, last_error)
+            except TimeoutError as exc:
+                cause = last_error[0] if last_error else exc
+                raise SQLAlchemyTimeoutError(WRITE_TIMEOUT_MESSAGE) from cause
+
+            yield session
+
+    async def _begin_immediate(
+        self,
+        session: AsyncSession,
+        last_error: list[OperationalError],
+    ) -> None:
+        """Retry SQLite's writer reservation without retrying application work."""
+        connection = await session.connection()
+        delay = 0.01
+        busy_timeout_modified = False
+        unwinding = False
+        try:
+            await connection.exec_driver_sql("PRAGMA busy_timeout=0")
+            busy_timeout_modified = True
+            while True:
+                try:
+                    await connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    break
+                except OperationalError as exc:
+                    code = getattr(exc.orig, "sqlite_errorcode", None)
+                    if (
+                        exc.connection_invalidated
+                        or not isinstance(code, int)
+                        or not (
+                            (code & 0xFF) == sqlite3.SQLITE_BUSY
+                            or code == sqlite3.SQLITE_LOCKED_SHAREDCACHE
+                        )
+                    ):
+                        raise
+                    last_error[:] = [exc]
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 0.25)
+        except BaseException:
+            unwinding = True
+            raise
+        finally:
+            if busy_timeout_modified and not connection.invalidated:
+                try:
+                    await connection.exec_driver_sql(
+                        f"PRAGMA busy_timeout={SQLITE_BUSY_TIMEOUT_MS}"
+                    )
+                except BaseException:
+                    await connection.invalidate()
+                    if not unwinding:
+                        raise
 
     async def initialize(self) -> None:
         """Initialize the database by creating tables if they do not exist."""
@@ -229,18 +306,17 @@ class SQLiteDatabase(BaseDatabase):
         timestamp=None,
     ) -> None:
         """Insert a new platform statistic record."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                if timestamp is None:
-                    timestamp = datetime.now().replace(
-                        minute=0,
-                        second=0,
-                        microsecond=0,
-                    )
-                current_hour = timestamp
-                await session.execute(
-                    text("""
+            if timestamp is None:
+                timestamp = datetime.now().replace(
+                    minute=0,
+                    second=0,
+                    microsecond=0,
+                )
+            current_hour = timestamp
+            await session.execute(
+                text("""
                     INSERT INTO platform_stats (timestamp, platform_id, platform_type, count)
                     VALUES (:timestamp, :platform_id, :platform_type, :count)
                     ON CONFLICT(timestamp, platform_id, platform_type) DO UPDATE SET
@@ -252,7 +328,7 @@ class SQLiteDatabase(BaseDatabase):
                         "platform_type": platform_type,
                         "count": count,
                     },
-                )
+            )
 
     async def count_platform_stats(self) -> int:
         """Count the number of platform statistics records."""
@@ -355,27 +431,26 @@ class SQLiteDatabase(BaseDatabase):
         end_time = float(stats.get("end_time", 0.0) or 0.0)
         time_to_first_token = float(stats.get("time_to_first_token", 0.0) or 0.0)
 
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                record = ProviderStat(
-                    agent_type=agent_type,
-                    status=status,
-                    umo=umo,
-                    conversation_id=conversation_id,
-                    provider_id=provider_id,
-                    provider_model=provider_model,
-                    token_input_other=token_input_other,
-                    token_input_cached=token_input_cached,
-                    token_output=token_output,
-                    start_time=start_time,
-                    end_time=end_time,
-                    time_to_first_token=time_to_first_token,
-                )
-                session.add(record)
-                await session.flush()
-                await session.refresh(record)
-                return record
+            record = ProviderStat(
+                agent_type=agent_type,
+                status=status,
+                umo=umo,
+                conversation_id=conversation_id,
+                provider_id=provider_id,
+                provider_model=provider_model,
+                token_input_other=token_input_other,
+                token_input_cached=token_input_cached,
+                token_output=token_output,
+                start_time=start_time,
+                end_time=end_time,
+                time_to_first_token=time_to_first_token,
+            )
+            session.add(record)
+            await session.flush()
+            await session.refresh(record)
+            return record
 
     # ====
     # Conversation Management
@@ -508,19 +583,18 @@ class SQLiteDatabase(BaseDatabase):
             kwargs["created_at"] = created_at
         if updated_at:
             kwargs["updated_at"] = updated_at
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_conversation = ConversationV2(
-                    user_id=user_id,
-                    content=content or [],
-                    platform_id=platform_id,
-                    title=title,
-                    persona_id=persona_id,
-                    **kwargs,
-                )
-                session.add(new_conversation)
-                return new_conversation
+            new_conversation = ConversationV2(
+                user_id=user_id,
+                content=content or [],
+                platform_id=platform_id,
+                title=title,
+                persona_id=persona_id,
+                **kwargs,
+            )
+            session.add(new_conversation)
+            return new_conversation
 
     async def update_conversation(
         self,
@@ -530,25 +604,24 @@ class SQLiteDatabase(BaseDatabase):
         content=None,
         token_usage=None,
     ):
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = update(ConversationV2).where(
-                    col(ConversationV2.conversation_id) == cid,
-                )
-                values = {}
-                if title is not None:
-                    values["title"] = title
-                if persona_id is not None:
-                    values["persona_id"] = persona_id
-                if content is not None:
-                    values["content"] = content
-                if token_usage is not None:
-                    values["token_usage"] = token_usage
-                if not values:
-                    return None
-                query = query.values(**values)
-                await session.execute(query)
+            query = update(ConversationV2).where(
+                col(ConversationV2.conversation_id) == cid,
+            )
+            values = {}
+            if title is not None:
+                values["title"] = title
+            if persona_id is not None:
+                values["persona_id"] = persona_id
+            if content is not None:
+                values["content"] = content
+            if token_usage is not None:
+                values["token_usage"] = token_usage
+            if not values:
+                return None
+            query = query.values(**values)
+            await session.execute(query)
         return await self.get_conversation_by_id(cid)
 
     async def get_prompt_history_checkpoint(
@@ -569,37 +642,36 @@ class SQLiteDatabase(BaseDatabase):
         history_epoch: int,
     ) -> PromptHistoryCheckpoint | None:
         try:
-            async with self.get_db() as session:
-                async with session.begin():
-                    conversation_result = await session.execute(
-                        select(ConversationV2).where(
-                            col(ConversationV2.conversation_id) == conversation_id
-                        )
+            async with self.write_transaction() as session:
+                conversation_result = await session.execute(
+                    select(ConversationV2).where(
+                        col(ConversationV2.conversation_id) == conversation_id
                     )
-                    if conversation_result.scalar_one_or_none() is None:
+                )
+                if conversation_result.scalar_one_or_none() is None:
+                    return None
+                checkpoint = await session.get(
+                    PromptHistoryCheckpoint,
+                    conversation_id,
+                )
+                if checkpoint is None:
+                    if expected_epoch != 0:
                         return None
-                    checkpoint = await session.get(
-                        PromptHistoryCheckpoint,
-                        conversation_id,
+                    checkpoint = PromptHistoryCheckpoint(
+                        conversation_id=conversation_id,
+                        summary=summary,
+                        covered_turn_count=covered_turn_count,
+                        covered_prefix_digest=covered_prefix_digest,
+                        history_epoch=history_epoch,
                     )
-                    if checkpoint is None:
-                        if expected_epoch != 0:
-                            return None
-                        checkpoint = PromptHistoryCheckpoint(
-                            conversation_id=conversation_id,
-                            summary=summary,
-                            covered_turn_count=covered_turn_count,
-                            covered_prefix_digest=covered_prefix_digest,
-                            history_epoch=history_epoch,
-                        )
-                        session.add(checkpoint)
-                    else:
-                        if checkpoint.history_epoch != expected_epoch:
-                            return None
-                        checkpoint.summary = summary
-                        checkpoint.covered_turn_count = covered_turn_count
-                        checkpoint.covered_prefix_digest = covered_prefix_digest
-                        checkpoint.history_epoch = history_epoch
+                    session.add(checkpoint)
+                else:
+                    if checkpoint.history_epoch != expected_epoch:
+                        return None
+                    checkpoint.summary = summary
+                    checkpoint.covered_turn_count = covered_turn_count
+                    checkpoint.covered_prefix_digest = covered_prefix_digest
+                    checkpoint.history_epoch = history_epoch
                 return checkpoint
         except IntegrityError:
             return None
@@ -612,30 +684,29 @@ class SQLiteDatabase(BaseDatabase):
     ) -> bool:
         from sqlalchemy.exc import IntegrityError
 
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
             try:
-                async with session.begin():
-                    session.add(record)
-                    await session.flush()
-                    keep = max(1, int(retain))
-                    stale_ids = (
-                        select(CoreExecutionRecord.id)
-                        .where(
-                            col(CoreExecutionRecord.conversation_id)
-                            == record.conversation_id
-                        )
-                        .order_by(
-                            desc(CoreExecutionRecord.created_at),
-                            desc(CoreExecutionRecord.id),
-                        )
-                        .offset(keep)
+                session.add(record)
+                await session.flush()
+                keep = max(1, int(retain))
+                stale_ids = (
+                    select(CoreExecutionRecord.id)
+                    .where(
+                        col(CoreExecutionRecord.conversation_id)
+                        == record.conversation_id
                     )
-                    await session.execute(
-                        delete(CoreExecutionRecord).where(
-                            col(CoreExecutionRecord.id).in_(stale_ids)
-                        )
+                    .order_by(
+                        desc(CoreExecutionRecord.created_at),
+                        desc(CoreExecutionRecord.id),
                     )
+                    .offset(keep)
+                )
+                await session.execute(
+                    delete(CoreExecutionRecord).where(
+                        col(CoreExecutionRecord.id).in_(stale_ids)
+                    )
+                )
             except IntegrityError:
                 return False
         return True
@@ -659,49 +730,47 @@ class SQLiteDatabase(BaseDatabase):
             return list(reversed(result.scalars().all()))
 
     async def delete_conversation(self, cid) -> None:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(CoreExecutionRecord).where(
-                        col(CoreExecutionRecord.conversation_id) == cid,
-                    ),
-                )
-                await session.execute(
-                    delete(PromptHistoryCheckpoint).where(
-                        col(PromptHistoryCheckpoint.conversation_id) == cid,
-                    ),
-                )
-                await session.execute(
-                    delete(ConversationV2).where(
-                        col(ConversationV2.conversation_id) == cid,
-                    ),
-                )
+            await session.execute(
+                delete(CoreExecutionRecord).where(
+                    col(CoreExecutionRecord.conversation_id) == cid,
+                ),
+            )
+            await session.execute(
+                delete(PromptHistoryCheckpoint).where(
+                    col(PromptHistoryCheckpoint.conversation_id) == cid,
+                ),
+            )
+            await session.execute(
+                delete(ConversationV2).where(
+                    col(ConversationV2.conversation_id) == cid,
+                ),
+            )
 
     async def delete_conversations_by_user_id(self, user_id: str) -> None:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                conversation_ids = select(ConversationV2.conversation_id).where(
+            conversation_ids = select(ConversationV2.conversation_id).where(
+                col(ConversationV2.user_id) == user_id
+            )
+            await session.execute(
+                delete(CoreExecutionRecord).where(
+                    col(CoreExecutionRecord.conversation_id).in_(conversation_ids)
+                )
+            )
+            await session.execute(
+                delete(PromptHistoryCheckpoint).where(
+                    col(PromptHistoryCheckpoint.conversation_id).in_(
+                        conversation_ids
+                    )
+                )
+            )
+            await session.execute(
+                delete(ConversationV2).where(
                     col(ConversationV2.user_id) == user_id
-                )
-                await session.execute(
-                    delete(CoreExecutionRecord).where(
-                        col(CoreExecutionRecord.conversation_id).in_(conversation_ids)
-                    )
-                )
-                await session.execute(
-                    delete(PromptHistoryCheckpoint).where(
-                        col(PromptHistoryCheckpoint.conversation_id).in_(
-                            conversation_ids
-                        )
-                    )
-                )
-                await session.execute(
-                    delete(ConversationV2).where(
-                        col(ConversationV2.user_id) == user_id
-                    ),
-                )
+                ),
+            )
 
     async def get_session_conversations(
         self,
@@ -819,19 +888,18 @@ class SQLiteDatabase(BaseDatabase):
         llm_checkpoint_id=None,
     ):
         """Insert a new platform message history record."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_history = PlatformMessageHistory(
-                    platform_id=platform_id,
-                    user_id=user_id,
-                    content=content,
-                    sender_id=sender_id,
-                    sender_name=sender_name,
-                    llm_checkpoint_id=llm_checkpoint_id,
-                )
-                session.add(new_history)
-                return new_history
+            new_history = PlatformMessageHistory(
+                platform_id=platform_id,
+                user_id=user_id,
+                content=content,
+                sender_id=sender_id,
+                sender_name=sender_name,
+                llm_checkpoint_id=llm_checkpoint_id,
+            )
+            session.add(new_history)
+            return new_history
 
     async def update_platform_message_history(
         self,
@@ -848,25 +916,23 @@ class SQLiteDatabase(BaseDatabase):
         if not values:
             return
 
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    update(PlatformMessageHistory)
-                    .where(PlatformMessageHistory.id == message_id)
-                    .values(**values)
-                )
+            await session.execute(
+                update(PlatformMessageHistory)
+                .where(PlatformMessageHistory.id == message_id)
+                .values(**values)
+            )
 
     async def delete_platform_message_history_by_id(self, message_id: int) -> None:
         """Delete a platform message history record by ID."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(PlatformMessageHistory).where(
-                        PlatformMessageHistory.id == message_id
-                    )
+            await session.execute(
+                delete(PlatformMessageHistory).where(
+                    PlatformMessageHistory.id == message_id
                 )
+            )
 
     async def delete_platform_message_offset(
         self,
@@ -875,19 +941,18 @@ class SQLiteDatabase(BaseDatabase):
         offset_sec=86400,
     ) -> None:
         """Delete platform message history records newer than the specified offset."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                # Platform history timestamps are stored as UTC wall-clock values.
-                now = datetime.now(timezone.utc)
-                cutoff_time = now - timedelta(seconds=offset_sec)
-                await session.execute(
-                    delete(PlatformMessageHistory).where(
-                        col(PlatformMessageHistory.platform_id) == platform_id,
-                        col(PlatformMessageHistory.user_id) == user_id,
-                        col(PlatformMessageHistory.created_at) >= cutoff_time,
-                    ),
-                )
+            # Platform history timestamps are stored as UTC wall-clock values.
+            now = datetime.now(timezone.utc)
+            cutoff_time = now - timedelta(seconds=offset_sec)
+            await session.execute(
+                delete(PlatformMessageHistory).where(
+                    col(PlatformMessageHistory.platform_id) == platform_id,
+                    col(PlatformMessageHistory.user_id) == user_id,
+                    col(PlatformMessageHistory.created_at) >= cutoff_time,
+                ),
+            )
 
     async def get_platform_message_history(
         self,
@@ -1053,20 +1118,19 @@ class SQLiteDatabase(BaseDatabase):
         selected_text: str,
     ) -> WebChatThread:
         """Create a WebChat side thread."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                thread = WebChatThread(
-                    creator=creator,
-                    parent_session_id=parent_session_id,
-                    parent_message_id=parent_message_id,
-                    base_checkpoint_id=base_checkpoint_id,
-                    selected_text=selected_text,
-                )
-                session.add(thread)
-                await session.flush()
-                await session.refresh(thread)
-                return thread
+            thread = WebChatThread(
+                creator=creator,
+                parent_session_id=parent_session_id,
+                parent_message_id=parent_message_id,
+                base_checkpoint_id=base_checkpoint_id,
+                selected_text=selected_text,
+            )
+            session.add(thread)
+            await session.flush()
+            await session.refresh(thread)
+            return thread
 
     async def get_webchat_thread_by_id(
         self,
@@ -1119,12 +1183,11 @@ class SQLiteDatabase(BaseDatabase):
 
     async def delete_webchat_thread(self, thread_id: str) -> None:
         """Delete a WebChat side thread."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(WebChatThread).where(WebChatThread.thread_id == thread_id)
-                )
+            await session.execute(
+                delete(WebChatThread).where(WebChatThread.thread_id == thread_id)
+            )
 
     async def delete_webchat_threads_by_parent_session(
         self,
@@ -1135,14 +1198,13 @@ class SQLiteDatabase(BaseDatabase):
         thread_ids = [thread.thread_id for thread in threads]
         if not thread_ids:
             return []
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(WebChatThread).where(
-                        col(WebChatThread.thread_id).in_(thread_ids)
-                    )
+            await session.execute(
+                delete(WebChatThread).where(
+                    col(WebChatThread.thread_id).in_(thread_ids)
                 )
+            )
         return thread_ids
 
     async def delete_webchat_threads_by_parent_message_ids(
@@ -1164,28 +1226,26 @@ class SQLiteDatabase(BaseDatabase):
             thread_ids = list(result.scalars().all())
         if not thread_ids:
             return []
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(WebChatThread).where(
-                        col(WebChatThread.thread_id).in_(thread_ids)
-                    )
+            await session.execute(
+                delete(WebChatThread).where(
+                    col(WebChatThread.thread_id).in_(thread_ids)
                 )
+            )
         return thread_ids
 
     async def insert_attachment(self, path, type, mime_type):
         """Insert a new attachment record."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_attachment = Attachment(
-                    path=path,
-                    type=type,
-                    mime_type=mime_type,
-                )
-                session.add(new_attachment)
-                return new_attachment
+            new_attachment = Attachment(
+                path=path,
+                type=type,
+                mime_type=mime_type,
+            )
+            session.add(new_attachment)
+            return new_attachment
 
     async def get_attachment_by_id(self, attachment_id):
         """Get an attachment by its ID."""
@@ -1212,14 +1272,13 @@ class SQLiteDatabase(BaseDatabase):
 
         Returns True if the attachment was deleted, False if it was not found.
         """
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = delete(Attachment).where(
-                    col(Attachment.attachment_id) == attachment_id
-                )
-                result = T.cast(CursorResult, await session.execute(query))
-                return result.rowcount > 0
+            query = delete(Attachment).where(
+                col(Attachment.attachment_id) == attachment_id
+            )
+            result = T.cast(CursorResult, await session.execute(query))
+            return result.rowcount > 0
 
     async def delete_attachments(self, attachment_ids: list[str]) -> int:
         """Delete multiple attachments by their IDs.
@@ -1228,14 +1287,13 @@ class SQLiteDatabase(BaseDatabase):
         """
         if not attachment_ids:
             return 0
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = delete(Attachment).where(
-                    col(Attachment.attachment_id).in_(attachment_ids)
-                )
-                result = T.cast(CursorResult, await session.execute(query))
-                return result.rowcount
+            query = delete(Attachment).where(
+                col(Attachment.attachment_id).in_(attachment_ids)
+            )
+            result = T.cast(CursorResult, await session.execute(query))
+            return result.rowcount
 
     async def create_api_key(
         self,
@@ -1247,21 +1305,20 @@ class SQLiteDatabase(BaseDatabase):
         expires_at: datetime | None = None,
     ) -> ApiKey:
         """Create a new API key record."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                api_key = ApiKey(
-                    name=name,
-                    key_hash=key_hash,
-                    key_prefix=key_prefix,
-                    scopes=scopes,
-                    created_by=created_by,
-                    expires_at=expires_at,
-                )
-                session.add(api_key)
-                await session.flush()
-                await session.refresh(api_key)
-                return api_key
+            api_key = ApiKey(
+                name=name,
+                key_hash=key_hash,
+                key_prefix=key_prefix,
+                scopes=scopes,
+                created_by=created_by,
+                expires_at=expires_at,
+            )
+            session.add(api_key)
+            await session.flush()
+            await session.refresh(api_key)
+            return api_key
 
     async def list_api_keys(self) -> list[ApiKey]:
         """List all API keys."""
@@ -1296,40 +1353,37 @@ class SQLiteDatabase(BaseDatabase):
 
     async def touch_api_key(self, key_id: str) -> None:
         """Update last_used_at of an API key."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    update(ApiKey)
-                    .where(col(ApiKey.key_id) == key_id)
-                    .values(last_used_at=datetime.now(timezone.utc)),
-                )
+            await session.execute(
+                update(ApiKey)
+                .where(col(ApiKey.key_id) == key_id)
+                .values(last_used_at=datetime.now(timezone.utc)),
+            )
 
     async def revoke_api_key(self, key_id: str) -> bool:
         """Revoke an API key."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = (
-                    update(ApiKey)
-                    .where(col(ApiKey.key_id) == key_id)
-                    .values(revoked_at=datetime.now(timezone.utc))
-                )
-                result = T.cast(CursorResult, await session.execute(query))
-                return result.rowcount > 0
+            query = (
+                update(ApiKey)
+                .where(col(ApiKey.key_id) == key_id)
+                .values(revoked_at=datetime.now(timezone.utc))
+            )
+            result = T.cast(CursorResult, await session.execute(query))
+            return result.rowcount > 0
 
     async def delete_api_key(self, key_id: str) -> bool:
         """Delete an API key."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                result = T.cast(
-                    CursorResult,
-                    await session.execute(
-                        delete(ApiKey).where(col(ApiKey.key_id) == key_id)
-                    ),
-                )
-                return result.rowcount > 0
+            result = T.cast(
+                CursorResult,
+                await session.execute(
+                    delete(ApiKey).where(col(ApiKey.key_id) == key_id)
+                ),
+            )
+            return result.rowcount > 0
 
     async def insert_persona(
         self,
@@ -1343,23 +1397,22 @@ class SQLiteDatabase(BaseDatabase):
         sort_order=0,
     ):
         """Insert a new persona record."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_persona = Persona(
-                    persona_id=persona_id,
-                    system_prompt=system_prompt,
-                    begin_dialogs=begin_dialogs or [],
-                    tools=tools,
-                    skills=skills,
-                    custom_error_message=custom_error_message,
-                    folder_id=folder_id,
-                    sort_order=sort_order,
-                )
-                session.add(new_persona)
-                await session.flush()
-                await session.refresh(new_persona)
-                return new_persona
+            new_persona = Persona(
+                persona_id=persona_id,
+                system_prompt=system_prompt,
+                begin_dialogs=begin_dialogs or [],
+                tools=tools,
+                skills=skills,
+                custom_error_message=custom_error_message,
+                folder_id=folder_id,
+                sort_order=sort_order,
+            )
+            session.add(new_persona)
+            await session.flush()
+            await session.refresh(new_persona)
+            return new_persona
 
     async def get_persona_by_id(self, persona_id):
         """Get a persona by its ID."""
@@ -1387,35 +1440,33 @@ class SQLiteDatabase(BaseDatabase):
         custom_error_message=NOT_GIVEN,
     ):
         """Update a persona's system prompt or begin dialogs."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = update(Persona).where(col(Persona.persona_id) == persona_id)
-                values = {}
-                if system_prompt is not None:
-                    values["system_prompt"] = system_prompt
-                if begin_dialogs is not None:
-                    values["begin_dialogs"] = begin_dialogs
-                if tools is not NOT_GIVEN:
-                    values["tools"] = tools
-                if skills is not NOT_GIVEN:
-                    values["skills"] = skills
-                if custom_error_message is not NOT_GIVEN:
-                    values["custom_error_message"] = custom_error_message
-                if not values:
-                    return None
-                query = query.values(**values)
-                await session.execute(query)
+            query = update(Persona).where(col(Persona.persona_id) == persona_id)
+            values = {}
+            if system_prompt is not None:
+                values["system_prompt"] = system_prompt
+            if begin_dialogs is not None:
+                values["begin_dialogs"] = begin_dialogs
+            if tools is not NOT_GIVEN:
+                values["tools"] = tools
+            if skills is not NOT_GIVEN:
+                values["skills"] = skills
+            if custom_error_message is not NOT_GIVEN:
+                values["custom_error_message"] = custom_error_message
+            if not values:
+                return None
+            query = query.values(**values)
+            await session.execute(query)
         return await self.get_persona_by_id(persona_id)
 
     async def delete_persona(self, persona_id) -> None:
         """Delete a persona by its ID."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(Persona).where(col(Persona.persona_id) == persona_id),
-                )
+            await session.execute(
+                delete(Persona).where(col(Persona.persona_id) == persona_id),
+            )
 
     # ====
     # Persona Folder Management
@@ -1429,19 +1480,18 @@ class SQLiteDatabase(BaseDatabase):
         sort_order: int = 0,
     ) -> PersonaFolder:
         """Insert a new persona folder."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_folder = PersonaFolder(
-                    name=name,
-                    parent_id=parent_id,
-                    description=description,
-                    sort_order=sort_order,
-                )
-                session.add(new_folder)
-                await session.flush()
-                await session.refresh(new_folder)
-                return new_folder
+            new_folder = PersonaFolder(
+                name=name,
+                parent_id=parent_id,
+                description=description,
+                sort_order=sort_order,
+            )
+            session.add(new_folder)
+            await session.flush()
+            await session.refresh(new_folder)
+            return new_folder
 
     async def get_persona_folder_by_id(self, folder_id: str) -> PersonaFolder | None:
         """Get a persona folder by its folder_id."""
@@ -1497,62 +1547,59 @@ class SQLiteDatabase(BaseDatabase):
         sort_order: int | None = None,
     ) -> PersonaFolder | None:
         """Update a persona folder."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = update(PersonaFolder).where(
-                    col(PersonaFolder.folder_id) == folder_id
-                )
-                values: dict[str, T.Any] = {}
-                if name is not None:
-                    values["name"] = name
-                if parent_id is not NOT_GIVEN:
-                    values["parent_id"] = parent_id
-                if description is not NOT_GIVEN:
-                    values["description"] = description
-                if sort_order is not None:
-                    values["sort_order"] = sort_order
-                if not values:
-                    return None
-                query = query.values(**values)
-                await session.execute(query)
+            query = update(PersonaFolder).where(
+                col(PersonaFolder.folder_id) == folder_id
+            )
+            values: dict[str, T.Any] = {}
+            if name is not None:
+                values["name"] = name
+            if parent_id is not NOT_GIVEN:
+                values["parent_id"] = parent_id
+            if description is not NOT_GIVEN:
+                values["description"] = description
+            if sort_order is not None:
+                values["sort_order"] = sort_order
+            if not values:
+                return None
+            query = query.values(**values)
+            await session.execute(query)
         return await self.get_persona_folder_by_id(folder_id)
 
     async def delete_persona_folder(self, folder_id: str) -> None:
         """Delete a folder while preserving its child folders and contents."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                # Move personas to root directory
-                await session.execute(
-                    update(Persona)
-                    .where(col(Persona.folder_id) == folder_id)
-                    .values(folder_id=None)
-                )
-                await session.execute(
-                    update(PersonaFolder)
-                    .where(col(PersonaFolder.parent_id) == folder_id)
-                    .values(parent_id=None)
-                )
-                # Delete the folder
-                await session.execute(
-                    delete(PersonaFolder).where(
-                        col(PersonaFolder.folder_id) == folder_id
-                    ),
-                )
+            # Move personas to root directory
+            await session.execute(
+                update(Persona)
+                .where(col(Persona.folder_id) == folder_id)
+                .values(folder_id=None)
+            )
+            await session.execute(
+                update(PersonaFolder)
+                .where(col(PersonaFolder.parent_id) == folder_id)
+                .values(parent_id=None)
+            )
+            # Delete the folder
+            await session.execute(
+                delete(PersonaFolder).where(
+                    col(PersonaFolder.folder_id) == folder_id
+                ),
+            )
 
     async def move_persona_to_folder(
         self, persona_id: str, folder_id: str | None
     ) -> Persona | None:
         """Move a persona to a folder (or root if folder_id is None)."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    update(Persona)
-                    .where(col(Persona.persona_id) == persona_id)
-                    .values(folder_id=folder_id)
-                )
+            await session.execute(
+                update(Persona)
+                .where(col(Persona.persona_id) == persona_id)
+                .values(folder_id=folder_id)
+            )
         return await self.get_persona_by_id(persona_id)
 
     async def get_personas_by_folder(
@@ -1595,53 +1642,51 @@ class SQLiteDatabase(BaseDatabase):
         if not items:
             return
 
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                for item in items:
-                    item_id = item.get("id")
-                    item_type = item.get("type")
-                    sort_order = item.get("sort_order")
+            for item in items:
+                item_id = item.get("id")
+                item_type = item.get("type")
+                sort_order = item.get("sort_order")
 
-                    if item_id is None or item_type is None or sort_order is None:
-                        continue
+                if item_id is None or item_type is None or sort_order is None:
+                    continue
 
-                    if item_type == "persona":
-                        await session.execute(
-                            update(Persona)
-                            .where(col(Persona.persona_id) == item_id)
-                            .values(sort_order=sort_order)
-                        )
-                    elif item_type == "folder":
-                        await session.execute(
-                            update(PersonaFolder)
-                            .where(col(PersonaFolder.folder_id) == item_id)
-                            .values(sort_order=sort_order)
-                        )
+                if item_type == "persona":
+                    await session.execute(
+                        update(Persona)
+                        .where(col(Persona.persona_id) == item_id)
+                        .values(sort_order=sort_order)
+                    )
+                elif item_type == "folder":
+                    await session.execute(
+                        update(PersonaFolder)
+                        .where(col(PersonaFolder.folder_id) == item_id)
+                        .values(sort_order=sort_order)
+                    )
 
     async def insert_preference_or_update(self, scope, scope_id, key, value):
         """Insert a new preference record or update if it exists."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                query = select(Preference).where(
-                    Preference.scope == scope,
-                    Preference.scope_id == scope_id,
-                    Preference.key == key,
+            query = select(Preference).where(
+                Preference.scope == scope,
+                Preference.scope_id == scope_id,
+                Preference.key == key,
+            )
+            result = await session.execute(query)
+            existing_preference = result.scalar_one_or_none()
+            if existing_preference:
+                existing_preference.value = value
+            else:
+                new_preference = Preference(
+                    scope=scope,
+                    scope_id=scope_id,
+                    key=key,
+                    value=value,
                 )
-                result = await session.execute(query)
-                existing_preference = result.scalar_one_or_none()
-                if existing_preference:
-                    existing_preference.value = value
-                else:
-                    new_preference = Preference(
-                        scope=scope,
-                        scope_id=scope_id,
-                        key=key,
-                        value=value,
-                    )
-                    session.add(new_preference)
-                return existing_preference or new_preference
+                session.add(new_preference)
+            return existing_preference or new_preference
 
     async def get_preference(self, scope, scope_id, key):
         """Get a preference by key."""
@@ -1669,30 +1714,26 @@ class SQLiteDatabase(BaseDatabase):
 
     async def remove_preference(self, scope, scope_id, key) -> None:
         """Remove a preference by scope ID and key."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(Preference).where(
-                        col(Preference.scope) == scope,
-                        col(Preference.scope_id) == scope_id,
-                        col(Preference.key) == key,
-                    ),
-                )
-            await session.commit()
+            await session.execute(
+                delete(Preference).where(
+                    col(Preference.scope) == scope,
+                    col(Preference.scope_id) == scope_id,
+                    col(Preference.key) == key,
+                ),
+            )
 
     async def clear_preferences(self, scope, scope_id) -> None:
         """Clear all preferences for a specific scope ID."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(Preference).where(
-                        col(Preference.scope) == scope,
-                        col(Preference.scope_id) == scope_id,
-                    ),
-                )
-            await session.commit()
+            await session.execute(
+                delete(Preference).where(
+                    col(Preference.scope) == scope,
+                    col(Preference.scope_id) == scope_id,
+                ),
+            )
 
     async def get_personal_runtime_state(
         self,
@@ -1730,44 +1771,43 @@ class SQLiteDatabase(BaseDatabase):
         daily_proactive_outputs,
         proactive_outputs_by_scene=None,
     ):
-        async with self.get_db() as session:
-            async with session.begin():
-                result = await session.execute(
-                    select(PersonalRuntimeState).where(
-                        PersonalRuntimeState.config_id == config_id,
-                        PersonalRuntimeState.persona_id == persona_id,
-                        PersonalRuntimeState.audience_key == audience_key,
-                        PersonalRuntimeState.privacy_scope == privacy_scope,
-                    )
+        async with self.write_transaction() as session:
+            result = await session.execute(
+                select(PersonalRuntimeState).where(
+                    PersonalRuntimeState.config_id == config_id,
+                    PersonalRuntimeState.persona_id == persona_id,
+                    PersonalRuntimeState.audience_key == audience_key,
+                    PersonalRuntimeState.privacy_scope == privacy_scope,
                 )
-                state = result.scalar_one_or_none()
-                values = {
-                    "proactive_outputs_by_scene": dict(
-                        proactive_outputs_by_scene or {}
-                    ),
-                    "last_user_activity_at": last_user_activity_at,
-                    "last_expression_at": last_expression_at,
-                    "last_expression_fingerprint": last_expression_fingerprint,
-                    "reply_cooldown_until": reply_cooldown_until,
-                    "no_action_cooldown_until": no_action_cooldown_until,
-                    "mute_until": mute_until,
-                    "usage_day": usage_day,
-                    "daily_policy_calls": max(0, int(daily_policy_calls)),
-                    "daily_proactive_outputs": max(0, int(daily_proactive_outputs)),
-                }
-                if state is None:
-                    state = PersonalRuntimeState(
-                        config_id=config_id,
-                        persona_id=persona_id,
-                        audience_key=audience_key,
-                        privacy_scope=privacy_scope,
-                        **values,
-                    )
-                    session.add(state)
-                else:
-                    for field_name, value in values.items():
-                        setattr(state, field_name, value)
-                return state
+            )
+            state = result.scalar_one_or_none()
+            values = {
+                "proactive_outputs_by_scene": dict(
+                    proactive_outputs_by_scene or {}
+                ),
+                "last_user_activity_at": last_user_activity_at,
+                "last_expression_at": last_expression_at,
+                "last_expression_fingerprint": last_expression_fingerprint,
+                "reply_cooldown_until": reply_cooldown_until,
+                "no_action_cooldown_until": no_action_cooldown_until,
+                "mute_until": mute_until,
+                "usage_day": usage_day,
+                "daily_policy_calls": max(0, int(daily_policy_calls)),
+                "daily_proactive_outputs": max(0, int(daily_proactive_outputs)),
+            }
+            if state is None:
+                state = PersonalRuntimeState(
+                    config_id=config_id,
+                    persona_id=persona_id,
+                    audience_key=audience_key,
+                    privacy_scope=privacy_scope,
+                    **values,
+                )
+                session.add(state)
+            else:
+                for field_name, value in values.items():
+                    setattr(state, field_name, value)
+            return state
 
     # ====
     # Command Configuration & Conflict Tracking
@@ -1777,10 +1817,9 @@ class SQLiteDatabase(BaseDatabase):
         self,
         fn: Callable[[AsyncSession], Awaitable[TxResult]],
     ) -> TxResult:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                return await fn(session)
+            return await fn(session)
 
     @staticmethod
     def _apply_updates(model, **updates) -> None:
@@ -2022,20 +2061,19 @@ class SQLiteDatabase(BaseDatabase):
         if session_id:
             kwargs["session_id"] = session_id
 
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                new_session = PlatformSession(
-                    creator=creator,
-                    platform_id=platform_id,
-                    display_name=display_name,
-                    is_group=is_group,
-                    **kwargs,
-                )
-                session.add(new_session)
-                await session.flush()
-                await session.refresh(new_session)
-                return new_session
+            new_session = PlatformSession(
+                creator=creator,
+                platform_id=platform_id,
+                display_name=display_name,
+                is_group=is_group,
+                **kwargs,
+            )
+            session.add(new_session)
+            await session.flush()
+            await session.refresh(new_session)
+            return new_session
 
     async def get_platform_session_by_id(
         self, session_id: str
@@ -2182,29 +2220,27 @@ class SQLiteDatabase(BaseDatabase):
         display_name: str | None = None,
     ) -> None:
         """Update a Platform session's updated_at timestamp and optionally display_name."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
-                if display_name is not None:
-                    values["display_name"] = display_name
+            values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+            if display_name is not None:
+                values["display_name"] = display_name
 
-                await session.execute(
-                    update(PlatformSession)
-                    .where(col(PlatformSession.session_id) == session_id)
-                    .values(**values),
-                )
+            await session.execute(
+                update(PlatformSession)
+                .where(col(PlatformSession.session_id) == session_id)
+                .values(**values),
+            )
 
     async def delete_platform_session(self, session_id: str) -> None:
         """Delete a Platform session by its ID."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(PlatformSession).where(
-                        col(PlatformSession.session_id) == session_id,
-                    ),
-                )
+            await session.execute(
+                delete(PlatformSession).where(
+                    col(PlatformSession.session_id) == session_id,
+                ),
+            )
 
     # ====
     # UMO Alias Management
@@ -2218,29 +2254,28 @@ class SQLiteDatabase(BaseDatabase):
         user_alias: str | None,
     ) -> UmoAlias:
         """Create or update alias metadata for a UMO."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                result = await session.execute(
-                    select(UmoAlias).where(col(UmoAlias.umo) == umo)
+            result = await session.execute(
+                select(UmoAlias).where(col(UmoAlias.umo) == umo)
+            )
+            alias = result.scalar_one_or_none()
+            if alias:
+                alias.creator_sender_id = creator_sender_id
+                alias.auto_name = auto_name
+                alias.user_alias = user_alias
+                alias.updated_at = datetime.now(timezone.utc)
+            else:
+                alias = UmoAlias(
+                    umo=umo,
+                    creator_sender_id=creator_sender_id,
+                    auto_name=auto_name,
+                    user_alias=user_alias,
                 )
-                alias = result.scalar_one_or_none()
-                if alias:
-                    alias.creator_sender_id = creator_sender_id
-                    alias.auto_name = auto_name
-                    alias.user_alias = user_alias
-                    alias.updated_at = datetime.now(timezone.utc)
-                else:
-                    alias = UmoAlias(
-                        umo=umo,
-                        creator_sender_id=creator_sender_id,
-                        auto_name=auto_name,
-                        user_alias=user_alias,
-                    )
-                    session.add(alias)
-                await session.flush()
-                await session.refresh(alias)
-                return alias
+                session.add(alias)
+            await session.flush()
+            await session.refresh(alias)
+            return alias
 
     async def get_umo_alias(self, umo: str) -> UmoAlias | None:
         """Get alias metadata for one UMO."""
@@ -2278,21 +2313,20 @@ class SQLiteDatabase(BaseDatabase):
         workspace_path: str | None = None,
     ) -> ChatUIProject:
         """Create a new ChatUI project."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                project = ChatUIProject(
-                    creator=creator,
-                    title=title,
-                    emoji=emoji,
-                    description=description,
-                    workspace_type=workspace_type,
-                    workspace_path=workspace_path,
-                )
-                session.add(project)
-                await session.flush()
-                await session.refresh(project)
-                return project
+            project = ChatUIProject(
+                creator=creator,
+                title=title,
+                emoji=emoji,
+                description=description,
+                workspace_type=workspace_type,
+                workspace_path=workspace_path,
+            )
+            session.add(project)
+            await session.flush()
+            await session.refresh(project)
+            return project
 
     async def get_chatui_project_by_id(self, project_id: str) -> ChatUIProject | None:
         """Get a ChatUI project by its ID."""
@@ -2334,43 +2368,41 @@ class SQLiteDatabase(BaseDatabase):
         workspace_path: str | None = None,
     ) -> None:
         """Update a ChatUI project."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
-                if title is not None:
-                    values["title"] = title
-                if emoji is not None:
-                    values["emoji"] = emoji
-                if description is not None:
-                    values["description"] = description
-                if workspace_type is not None:
-                    values["workspace_type"] = workspace_type
-                    values["workspace_path"] = workspace_path
+            values: dict[str, T.Any] = {"updated_at": datetime.now(timezone.utc)}
+            if title is not None:
+                values["title"] = title
+            if emoji is not None:
+                values["emoji"] = emoji
+            if description is not None:
+                values["description"] = description
+            if workspace_type is not None:
+                values["workspace_type"] = workspace_type
+                values["workspace_path"] = workspace_path
 
-                await session.execute(
-                    update(ChatUIProject)
-                    .where(col(ChatUIProject.project_id) == project_id)
-                    .values(**values),
-                )
+            await session.execute(
+                update(ChatUIProject)
+                .where(col(ChatUIProject.project_id) == project_id)
+                .values(**values),
+            )
 
     async def delete_chatui_project(self, project_id: str) -> None:
         """Delete a ChatUI project by its ID."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                # First remove all session relations
-                await session.execute(
-                    delete(SessionProjectRelation).where(
-                        col(SessionProjectRelation.project_id) == project_id,
-                    ),
-                )
-                # Then delete the project
-                await session.execute(
-                    delete(ChatUIProject).where(
-                        col(ChatUIProject.project_id) == project_id,
-                    ),
-                )
+            # First remove all session relations
+            await session.execute(
+                delete(SessionProjectRelation).where(
+                    col(SessionProjectRelation.project_id) == project_id,
+                ),
+            )
+            # Then delete the project
+            await session.execute(
+                delete(ChatUIProject).where(
+                    col(ChatUIProject.project_id) == project_id,
+                ),
+            )
 
     async def add_session_to_project(
         self,
@@ -2378,35 +2410,33 @@ class SQLiteDatabase(BaseDatabase):
         project_id: str,
     ) -> SessionProjectRelation:
         """Add a session to a project."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                # First remove existing relation if any
-                await session.execute(
-                    delete(SessionProjectRelation).where(
-                        col(SessionProjectRelation.session_id) == session_id,
-                    ),
-                )
-                # Then create new relation
-                relation = SessionProjectRelation(
-                    session_id=session_id,
-                    project_id=project_id,
-                )
-                session.add(relation)
-                await session.flush()
-                await session.refresh(relation)
-                return relation
+            # First remove existing relation if any
+            await session.execute(
+                delete(SessionProjectRelation).where(
+                    col(SessionProjectRelation.session_id) == session_id,
+                ),
+            )
+            # Then create new relation
+            relation = SessionProjectRelation(
+                session_id=session_id,
+                project_id=project_id,
+            )
+            session.add(relation)
+            await session.flush()
+            await session.refresh(relation)
+            return relation
 
     async def remove_session_from_project(self, session_id: str) -> None:
         """Remove a session from its project."""
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                await session.execute(
-                    delete(SessionProjectRelation).where(
-                        col(SessionProjectRelation.session_id) == session_id,
-                    ),
-                )
+            await session.execute(
+                delete(SessionProjectRelation).where(
+                    col(SessionProjectRelation.session_id) == session_id,
+                ),
+            )
 
     async def get_project_sessions(
         self,
@@ -2473,29 +2503,28 @@ class SQLiteDatabase(BaseDatabase):
         status: str | None = None,
         job_id: str | None = None,
     ) -> CronJob:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                job = CronJob(
-                    name=name,
-                    job_type=job_type,
-                    cron_expression=cron_expression,
-                    interval_seconds=interval_seconds,
-                    interval_anchor_at=interval_anchor_at,
-                    timezone=timezone,
-                    payload=payload or {},
-                    description=description,
-                    enabled=enabled,
-                    persistent=persistent,
-                    run_once=run_once,
-                    status=status or "scheduled",
-                )
-                if job_id:
-                    job.job_id = job_id
-                session.add(job)
-                await session.flush()
-                await session.refresh(job)
-                return job
+            job = CronJob(
+                name=name,
+                job_type=job_type,
+                cron_expression=cron_expression,
+                interval_seconds=interval_seconds,
+                interval_anchor_at=interval_anchor_at,
+                timezone=timezone,
+                payload=payload or {},
+                description=description,
+                enabled=enabled,
+                persistent=persistent,
+                run_once=run_once,
+                status=status or "scheduled",
+            )
+            if job_id:
+                job.job_id = job_id
+            session.add(job)
+            await session.flush()
+            await session.refresh(job)
+            return job
 
     async def update_cron_job(
         self,
@@ -2521,65 +2550,63 @@ class SQLiteDatabase(BaseDatabase):
         expected_revision: int | None = None,
         expected_execution_id: str | None = None,
     ) -> CronJob | None:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                updates: dict = {}
-                for key, val in {
-                    "name": name,
-                    "cron_expression": cron_expression,
-                    "interval_seconds": interval_seconds,
-                    "interval_anchor_at": interval_anchor_at,
-                    "timezone": timezone,
-                    "payload": payload,
-                    "description": description,
-                    "enabled": enabled,
-                    "persistent": persistent,
-                    "run_once": run_once,
-                    "status": status,
-                    "next_run_time": next_run_time,
-                    "last_run_at": last_run_at,
-                    "last_error": last_error,
-                    "last_execution_id": last_execution_id,
-                    "delivery_status": delivery_status,
-                }.items():
-                    if val is CRON_FIELD_NOT_SET:
-                        continue
-                    updates[key] = val
+            updates: dict = {}
+            for key, val in {
+                "name": name,
+                "cron_expression": cron_expression,
+                "interval_seconds": interval_seconds,
+                "interval_anchor_at": interval_anchor_at,
+                "timezone": timezone,
+                "payload": payload,
+                "description": description,
+                "enabled": enabled,
+                "persistent": persistent,
+                "run_once": run_once,
+                "status": status,
+                "next_run_time": next_run_time,
+                "last_run_at": last_run_at,
+                "last_error": last_error,
+                "last_execution_id": last_execution_id,
+                "delivery_status": delivery_status,
+            }.items():
+                if val is CRON_FIELD_NOT_SET:
+                    continue
+                updates[key] = val
 
-                if advance_revision:
-                    updates["revision"] = CronJob.revision + 1
-                stmt = (
-                    update(CronJob)
-                    .where(col(CronJob.job_id) == job_id)
-                    .values(**updates)
-                    .execution_options(synchronize_session="fetch")
+            if advance_revision:
+                updates["revision"] = CronJob.revision + 1
+            stmt = (
+                update(CronJob)
+                .where(col(CronJob.job_id) == job_id)
+                .values(**updates)
+                .execution_options(synchronize_session="fetch")
+            )
+            if expected_revision is not None:
+                stmt = stmt.where(CronJob.revision == expected_revision)
+            if expected_execution_id is not None:
+                stmt = stmt.where(
+                    CronJob.last_execution_id == expected_execution_id
                 )
-                if expected_revision is not None:
-                    stmt = stmt.where(CronJob.revision == expected_revision)
-                if expected_execution_id is not None:
-                    stmt = stmt.where(
-                        CronJob.last_execution_id == expected_execution_id
-                    )
-                changed = await session.execute(stmt)
-                if not changed.rowcount:
-                    return None
-                result = await session.execute(
-                    select(CronJob).where(col(CronJob.job_id) == job_id)
-                )
-                return result.scalar_one_or_none()
+            changed = await session.execute(stmt)
+            if not changed.rowcount:
+                return None
+            result = await session.execute(
+                select(CronJob).where(col(CronJob.job_id) == job_id)
+            )
+            return result.scalar_one_or_none()
 
     async def delete_cron_job(
         self, job_id: str, *, expected_revision: int | None = None
     ) -> bool:
-        async with self.get_db() as session:
+        async with self.write_transaction() as session:
             session: AsyncSession
-            async with session.begin():
-                stmt = delete(CronJob).where(col(CronJob.job_id) == job_id)
-                if expected_revision is not None:
-                    stmt = stmt.where(CronJob.revision == expected_revision)
-                result = await session.execute(stmt)
-                return bool(result.rowcount)
+            stmt = delete(CronJob).where(col(CronJob.job_id) == job_id)
+            if expected_revision is not None:
+                stmt = stmt.where(CronJob.revision == expected_revision)
+            result = await session.execute(stmt)
+            return bool(result.rowcount)
 
     async def get_cron_job(self, job_id: str) -> CronJob | None:
         async with self.get_db() as session:

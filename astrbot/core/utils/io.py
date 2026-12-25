@@ -18,6 +18,7 @@ import certifi
 import psutil
 from PIL import Image
 
+from .archive import safe_extract_zip
 from .astrbot_path import get_astrbot_data_path, get_astrbot_path, get_astrbot_temp_path
 from .error_redaction import sanitize_control_chars
 from .version_comparator import VersionComparator
@@ -453,8 +454,4 @@ def extract_dashboard(zip_path: str | Path, extract_path: str | Path = "data") -
     extract_root = Path(extract_path).resolve()
     ensure_dir(extract_root)
     with zipfile.ZipFile(zip_path, "r") as z:
-        for member in z.infolist():
-            target_path = (extract_root / member.filename).resolve()
-            if not target_path.is_relative_to(extract_root):
-                raise ValueError(f"Unsafe dashboard archive path: {member.filename}")
-            z.extract(member, extract_root)
+        safe_extract_zip(z, extract_root)

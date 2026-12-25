@@ -97,6 +97,12 @@ class BaseDatabase(abc.ABC):
         async with self.AsyncSessionLocal() as session:
             yield session
 
+    @asynccontextmanager
+    async def write_transaction(self) -> T.AsyncGenerator[AsyncSession, None]:
+        """Open a transaction intended for a database mutation."""
+        async with self.get_db() as session, session.begin():
+            yield session
+
     # Async platform statistics API.
 
     @abc.abstractmethod

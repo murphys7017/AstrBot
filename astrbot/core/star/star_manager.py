@@ -11,6 +11,7 @@ import json
 import keyword
 import logging
 import os
+import stat
 import sys
 import tempfile
 import traceback
@@ -297,11 +298,20 @@ class PluginManager:
 
     @staticmethod
     def _get_modules(path):
-        modules = []
+        modules: list[dict] = []
 
-        dirs = os.listdir(path)
-        # 遍历文件夹，找到 main.py 或者和文件夹同名的文件
-        for d in dirs:
+        try:
+            entries = list(os.scandir(path))
+        except FileNotFoundError:
+            return modules
+        except OSError as exc:
+            message = f"无法扫描插件目录 {path}: {type(exc).__name__}: {exc}"
+            logger.error(message)
+            return [{"scan_error": message}]
+
+        # 遍历文件夹，找到普通文件 main.py 或者和文件夹同名的文件。
+        for entry in entries:
+            d = entry.name
             if d.startswith(
                 (
                     ".plugin-install-",
@@ -311,17 +321,34 @@ class PluginManager:
                 )
             ):
                 continue
-            if os.path.isdir(os.path.join(path, d)):
-                if os.path.exists(os.path.join(path, d, "main.py")):
-                    module_str = "main"
-                elif os.path.exists(os.path.join(path, d, d + ".py")):
-                    module_str = d
-                else:
-                    logger.info(f"插件 {d} 未找到 main.py 或者 {d}.py，跳过。")
+            try:
+                if not stat.S_ISDIR(entry.stat().st_mode):
                     continue
-                if os.path.exists(os.path.join(path, d, "main.py")) or os.path.exists(
-                    os.path.join(path, d, d + ".py"),
-                ):
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                message = f"插件 {d} 目录无法访问: {type(exc).__name__}: {exc}"
+                logger.warning(message)
+                modules.append({"pname": d, "error": exc, "error_msg": message})
+                continue
+
+            for module_str in ("main", d):
+                module_path = os.path.join(path, d, f"{module_str}.py")
+                try:
+                    module_stat = os.stat(module_path)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    message = (
+                        f"插件 {d} 入口文件无法访问: "
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    logger.warning(message)
+                    modules.append(
+                        {"pname": d, "error": exc, "error_msg": message}
+                    )
+                    break
+                if stat.S_ISREG(module_stat.st_mode):
                     modules.append(
                         {
                             "pname": d,
@@ -329,17 +356,22 @@ class PluginManager:
                             "module_path": os.path.join(path, d, module_str),
                         },
                     )
+                    break
+            else:
+                logger.info(f"插件 {d} 未找到 main.py 或者 {d}.py，跳过。")
         return modules
 
     def _get_plugin_modules(self) -> list[dict]:
         plugins = []
-        if os.path.exists(self.plugin_store_path):
-            plugins.extend(self._get_modules(self.plugin_store_path))
-        if os.path.exists(self.reserved_plugin_path):
-            _p = self._get_modules(self.reserved_plugin_path)
-            for p in _p:
-                p["reserved"] = True
-            plugins.extend(_p)
+        for root, reserved in (
+            (self.plugin_store_path, False),
+            (self.reserved_plugin_path, True),
+        ):
+            if not os.path.exists(root):
+                continue
+            for plugin in self._get_modules(root):
+                plugin["reserved"] = reserved
+                plugins.append(plugin)
         return plugins
 
     async def _check_plugin_dept_update(
@@ -1391,8 +1423,42 @@ class PluginManager:
         inactivated_llm_tools = await sp.global_get("inactivated_llm_tools", [])
         alter_cmd = await sp.global_get("alter_cmd", {})
 
-        plugin_modules = self._get_plugin_modules()
-        if plugin_modules is None:
+        discovered_modules = self._get_plugin_modules()
+        plugin_modules = []
+        discovery_load_error = False
+        for module in discovered_modules:
+            if "scan_error" in module:
+                logger.error(module["scan_error"])
+                discovery_load_error = True
+                continue
+            if "error" not in module:
+                plugin_modules.append(module)
+                continue
+
+            root_dir_name = module.get("pname")
+            if specified_dir_name and specified_dir_name != root_dir_name:
+                continue
+            if not root_dir_name:
+                discovery_load_error = True
+                continue
+            reserved = bool(module.get("reserved", False))
+            plugin_root = (
+                self.reserved_plugin_path if reserved else self.plugin_store_path
+            )
+            plugin_dir_path = os.path.join(plugin_root, root_dir_name)
+            error = module["error"]
+            self.failed_plugin_dict[root_dir_name] = (
+                self._build_failed_plugin_record(
+                    root_dir_name=root_dir_name,
+                    plugin_dir_path=plugin_dir_path,
+                    reserved=reserved,
+                    error=error,
+                    error_trace=module.get("error_msg", str(error)),
+                )
+            )
+            discovery_load_error = True
+
+        if not plugin_modules and not discovered_modules:
             return False, "未找到任何插件模块"
 
         plugin_modules, manifests, planning_errors = self._plan_plugin_loads(
@@ -1402,7 +1468,7 @@ class PluginManager:
             specified_module_path=specified_module_path,
             specified_dir_name=specified_dir_name,
         )
-        has_load_error = False
+        has_load_error = discovery_load_error
 
         # 导入插件模块，并尝试实例化插件类
         for plugin_module in plugin_modules:
