@@ -56,6 +56,16 @@ self_upstream_absorption_20261218:
     config.schema.json preference, disabled-plugin deferred import, and queued
     follow-up mode were also confirmed present locally. upstream/master remains
     at 83886cf0032abc0644aa45dbfb27515d11af2f67.
+    Implemented 20 selected updates as local adaptations: backup export failure
+    handling and transient-cache exclusion, attachment path rebasing, FAISS
+    document-ID preservation, plugin dependency diagnostics, Telegram polling
+    pool-timeout recovery, WebChat preprocessing errors and reasoning delivery,
+    KOOK media and voice-card input, structured-only MCP results, Unicode-safe
+    tool arguments, Whisper's current default model, OpenCode Go embedding
+    configuration, and Dashboard conversation-title, model-label, and
+    actionable model-error improvements. Also adapted file captions and
+    attachment names to the local message-tool schema. No upstream branch was
+    merged.
   validation: >-
     Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
     compileall, and git diff --check. Dashboard vue-tsc and production build
@@ -75,15 +85,27 @@ self_upstream_absorption_20261218:
     together (4); after adding unload draining, the same 4 focused tests passed
     again. Changed Python files passed Ruff, compileall, and diff checks. The full plugin manager module
     still reports 6 failures outside these focused paths, involving existing
-    test fixtures and reload/update assumptions.
+    test fixtures and reload/update assumptions. This batch passed 103 backup
+    and KOOK tests, 94 FAISS/message-tool/WebChat/agent-runner tests, Ruff,
+    Dashboard typecheck, locale JSON parsing, and git diff --check. Isolated
+    smoke checks verified Telegram pool-timeout recovery and attachment-path
+    rebasing. The Telegram adapter suite stalled in an existing caption test;
+    the local Dashboard browser check reached the login page and did not modify
+    runtime data. A subsequent upstream/master fetch succeeded at
+    e548306606c2fac8a121881f1573922207eedd70. The latest Skill editor
+    adaptation passed a full Vite production build (2727 modules transformed);
+    vue-tsc was stopped after running without output for over a minute, and
+    ESLint could not start because this checkout has no ESLint configuration.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.
     All 20 reviewed updates were already covered, overlapped Prompt work, or
     did not fit the local architecture; no duplicate changes were added.
     Current follow-up absorption remains ongoing; the typed service adaptation
-    is committed, while .ai/state.yaml remains intentionally outside code
-    commits.
+    is committed, and this state file records the latest validation.
+    The latest Skill editor save-race adaptation is committed as efa4ee02b.
+    The architecture review document remains unchanged and is included in the
+    current user-requested workspace commit.
     Full live plugin reload and platform restart acceptance remains pending.
     Existing unrelated state entries and user data remain preserved.
 
