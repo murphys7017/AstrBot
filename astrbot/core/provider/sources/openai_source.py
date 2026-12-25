@@ -540,6 +540,14 @@ class ProviderOpenAIOfficial(Provider):
             return value.strip().lower() in {"1", "true", "yes", "on"}
         return bool(value)
 
+    def _ollama_reasoning_disabled(self) -> bool:
+        """Map the model capability flag to Ollama's native think switch."""
+
+        value = self.provider_config.get("reasoning")
+        if isinstance(value, str):
+            return value.strip().lower() in {"0", "false", "no", "off"}
+        return value is False
+
     def _unwrap_nested_extra_body(self, extra_body: dict[str, Any]) -> None:
         unwrapped = False
         for _ in range(4):

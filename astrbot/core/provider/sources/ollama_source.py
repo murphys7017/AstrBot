@@ -175,7 +175,10 @@ class ProviderOllamaNative(ProviderOpenAIOfficial):
         if isinstance(payloads.get("think"), bool):
             request["think"] = payloads["think"]
 
-        if self._ollama_disable_thinking_enabled():
+        if (
+            self._ollama_disable_thinking_enabled()
+            or self._ollama_reasoning_disabled()
+        ):
             request["think"] = False
         self._drop_provider_only_request_keys(request)
         return request
