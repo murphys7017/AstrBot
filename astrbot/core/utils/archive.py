@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
+import shutil
 import stat
+import tempfile
+import threading
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 _CHUNK_SIZE = 64 * 1024
@@ -21,6 +27,25 @@ _WIN_RESERVED_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"{prefix}{suffix}" for prefix in ("COM", "LPT") for suffix in "123456789¹²³"}
 )
+_LOGGER = logging.getLogger("astrbot")
+
+
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[Path, threading.Lock] = {}
+
+
+@contextmanager
+def path_lock(path: Path) -> Iterator[None]:
+    """Serialize mutations targeting the same resolved filesystem path."""
+    key = path.resolve()
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        yield
+
+
+class RollbackError(RuntimeError):
+    """Raised when replacement fails and a previous directory cannot be restored."""
 
 
 def is_safe_path_component(part: str) -> bool:
@@ -154,3 +179,125 @@ def safe_extract_zip(
                     raise ValueError(f"Archive entry exceeds size limit: {member.filename}")
                 dst.write(chunk)
     return [name for _, name, is_dir in plan if not is_dir]
+
+
+def _force_rmtree(root: Path) -> None:
+    """Remove a directory tree after making read-only entries writable."""
+    try:
+        shutil.rmtree(root)
+        return
+    except PermissionError:
+        pass
+
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            mode = os.lstat(current).st_mode
+        except OSError:
+            continue
+        if stat.S_ISLNK(mode):
+            continue
+
+        is_dir = stat.S_ISDIR(mode)
+        try:
+            os.chmod(current, mode | (stat.S_IRWXU if is_dir else stat.S_IWUSR))
+        except OSError:
+            pass
+        if is_dir:
+            try:
+                with os.scandir(current) as entries:
+                    stack.extend(Path(entry.path) for entry in entries)
+            except OSError:
+                pass
+    shutil.rmtree(root)
+
+
+@contextmanager
+def staging_dir(
+    parent: Path,
+    prefix: str,
+    *,
+    backup_name: str = "backup",
+) -> Iterator[tuple[Path, Path]]:
+    """Create a same-filesystem staging directory, preserving failed rollbacks."""
+    parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix=prefix, dir=parent)).resolve()
+    preserve = False
+    try:
+        yield root, root / backup_name
+    except RollbackError:
+        preserve = True
+        raise
+    finally:
+        if not preserve and root.exists():
+            try:
+                _force_rmtree(root)
+            except OSError as exc:
+                _LOGGER.warning(
+                    "Failed to clean up staging directory %s: %s", root, exc
+                )
+
+
+@contextmanager
+def replace_dir_with_rollback(
+    staged_dir: Path,
+    target_dir: Path,
+    *,
+    backup_dir: Path | None,
+    label: str = "Directory",
+) -> Iterator[None]:
+    """Replace a directory and restore its previous contents if the operation fails."""
+    moved_existing = False
+    installed = False
+    if target_dir.exists() or target_dir.is_symlink():
+        if backup_dir is None:
+            raise FileExistsError(f"{target_dir} already exists.")
+        if backup_dir.exists() or backup_dir.is_symlink():
+            raise FileExistsError(f"Backup path already exists: {backup_dir}")
+        backup_dir.parent.mkdir(parents=True, exist_ok=True)
+        target_dir.replace(backup_dir)
+        moved_existing = True
+
+    try:
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        staged_dir.replace(target_dir)
+        installed = True
+        yield
+    except BaseException as apply_error:
+        undo_error: BaseException | None = None
+        if installed:
+            try:
+                target_dir.replace(staged_dir)
+            except BaseException as exc:
+                undo_error = exc
+                _LOGGER.warning("Failed to undo %s at %s: %s", label, target_dir, exc)
+
+        if moved_existing and backup_dir is not None:
+            rollback_error: BaseException | str | None = None
+            try:
+                if target_dir.exists() or target_dir.is_symlink():
+                    rollback_error = undo_error or "the target path still exists"
+                else:
+                    backup_dir.replace(target_dir)
+                    moved_existing = False
+            except BaseException as exc:
+                rollback_error = exc
+            if moved_existing:
+                _LOGGER.critical(
+                    "%s replacement and rollback both failed; previous %s remains at %s: %s",
+                    label,
+                    label,
+                    backup_dir,
+                    rollback_error,
+                )
+                raise RollbackError(
+                    f"{label} replacement failed and the previous {label} "
+                    f"must be restored from {backup_dir}"
+                ) from apply_error
+        elif undo_error is not None:
+            raise RuntimeError(
+                f"{label} rollback failed while removing newly installed path "
+                f"{target_dir}: {undo_error}"
+            ) from apply_error
+        raise

@@ -5,11 +5,12 @@ self_upstream_absorption_20261227:
   status: reviewed_batch_committed_continuing
   scope: >-
     Adapt selected official AstrBot master behavior into the existing local
-    provider and agent runtime. Keep upstream unmerged and Prompt optimization
-    separate.
+    provider, agent runtime, and skill installation paths. Keep upstream
+    unmerged and Prompt optimization separate.
   assumptions: >-
     Preserve local runtime contracts while adopting provider replay behavior
-    where it improves tool continuation and provider isolation.
+    and filesystem transaction behavior where it improves tool continuation,
+    provider isolation, and skill installation recovery.
   progress: >-
     Adapted upstream a40a71592 provider replay-origin behavior for Anthropic
     signed thinking and exact content blocks, Gemini thought signatures and
@@ -31,18 +32,28 @@ self_upstream_absorption_20261227:
     unfinished calls for runner rejection, max-token and missing-termination
     responses are marked incomplete, and ambiguous call IDs fail at the provider
     boundary. Anthropic continuation blocks retain normalized arguments for
-    valid tool-result round trips.
+    valid tool-result round trips. Adapted upstream 1432d6b46 skill ZIP
+    transaction behavior without merging the official archive refactor. Reused
+    the local safe ZIP extractor and added per-skills-root install locking,
+    same-filesystem staging, rollback for single- and multi-skill replacements,
+    and atomic skills.json writes. Failed activation restores both previous
+    skill directories and the previous config. Removed obsolete system-temp
+    setup from ZIP tests; retained its module import because existing sandbox
+    cache tests use it as a compatibility patch point.
   validation: >-
     Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
     passed. Changed Python files passed Ruff and compileall; state YAML parsing
     and git diff --check passed. The run reported 11 SDK/deprecation warnings,
     including expected Pydantic fixture warnings for deliberately invalid
-    Anthropic tool inputs.
+    Anthropic tool inputs. Skill ZIP, sandbox cache, CLI archive, and computer
+    filesystem suites passed: 32 passed. Changed Python files passed Ruff and
+    compileall, and git diff --check passed.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.
-    Continue checking upstream/master candidates against local behavior and
-    runtime boundaries before adapting them.
+    No live Dashboard upload was run. Continue checking upstream/master
+    candidates against local behavior and runtime boundaries before adapting
+    them.
 
 self_upstream_absorption_20261218:
   date: '2026-12-18'
