@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,18 +36,44 @@ def allowed_persona_turn_actions(
 
 
 def validated_persona_tendency(payload: dict[str, Any]) -> dict[str, int]:
+    """Normalize the optional, non-critical tendency hint.
+
+    Persona output must keep its visible speech and action structure strict.
+    Tendency is only an auxiliary hint, so malformed or partial values degrade
+    to a neutral value instead of rejecting the whole response.
+    """
+
     tendency = payload.get("tendency")
-    if not isinstance(tendency, dict) or set(tendency) != set(
-        PERSONA_TENDENCY_DIMENSIONS
-    ):
-        raise InteractionExpressionError("invalid_persona_tendency")
+    if not isinstance(tendency, Mapping):
+        tendency = {}
     normalized: dict[str, int] = {}
     for dimension in PERSONA_TENDENCY_DIMENSIONS:
-        value = tendency[dimension]
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise InteractionExpressionError("invalid_persona_tendency")
-        normalized[dimension] = clamp_persona_tendency_value(value)
+        value = tendency.get(dimension)
+        normalized[dimension] = _normalize_persona_tendency_value(value)
     return normalized
+
+
+def _normalize_persona_tendency_value(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return clamp_persona_tendency_value(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return 0
+        return clamp_persona_tendency_value(round(value))
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        try:
+            numeric = float(text)
+        except ValueError:
+            return 0
+        if not math.isfinite(numeric):
+            return 0
+        return clamp_persona_tendency_value(round(numeric))
+    return 0
 
 
 def validated_persona_segment(
@@ -56,7 +83,9 @@ def validated_persona_segment(
 ) -> PersonaExpressionSegment:
     if not isinstance(payload, dict):
         raise InteractionExpressionError("invalid_persona_segment")
-    if set(payload) != {"speech", "actions", "tendency"}:
+    if set(payload) - {"speech", "actions", "tendency"}:
+        raise InteractionExpressionError("invalid_persona_segment_fields")
+    if {"speech", "actions"} - set(payload):
         raise InteractionExpressionError("invalid_persona_segment_fields")
     speech = payload.get("speech")
     if not isinstance(speech, str):
@@ -106,14 +135,9 @@ def validate_persona_expression_result(
             for action in segment.actions
         ):
             raise InteractionExpressionError("invalid_persona_actions")
-        if not isinstance(segment.tendency, dict):
-            raise InteractionExpressionError("invalid_persona_tendency")
-        if set(segment.tendency) != set(PERSONA_TENDENCY_DIMENSIONS):
-            raise InteractionExpressionError("invalid_persona_tendency")
-        for dimension, value in segment.tendency.items():
-            if isinstance(value, bool) or not isinstance(value, int):
-                raise InteractionExpressionError("invalid_persona_tendency")
-            segment.tendency[dimension] = clamp_persona_tendency_value(value)
+        segment.tendency = validated_persona_tendency(
+            {"tendency": segment.tendency}
+        )
 
     action = result.turn_action
     if not isinstance(action, PersonalResponseAction):

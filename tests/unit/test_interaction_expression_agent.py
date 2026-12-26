@@ -142,6 +142,46 @@ def test_persona_segment_stream_parser_handles_fragmented_records(separator, wit
     )
 
 
+def test_persona_segment_stream_accepts_missing_or_partial_tendency():
+    records = [
+        {"record": "header", "turn_action": "reply"},
+        {
+            "record": "segment_start",
+            "actions": [],
+            "tendency": {"Joy": "4", "Unknown": 9},
+        },
+        {"record": "speech_delta", "text": "可以。"},
+        {"record": "segment_end"},
+        {"record": "finish", "effect_calls": []},
+    ]
+    parser = PersonaSegmentStreamParser(
+        PersonaExpressionRequest(require_turn_action=True)
+    )
+    for record in records:
+        parser.feed(json.dumps(record) + "\n")
+    result = parser.finish()
+
+    assert result.speech == "可以。"
+    assert result.tendency["Joy"] == 4
+    assert result.tendency["Trust"] == 0
+
+    missing_parser = PersonaSegmentStreamParser(
+        PersonaExpressionRequest(require_turn_action=True)
+    )
+    for record in (
+        {"record": "header", "turn_action": "reply"},
+        {"record": "segment_start", "actions": []},
+        {"record": "speech_delta", "text": "也可以。"},
+        {"record": "segment_end"},
+        {"record": "finish", "effect_calls": []},
+    ):
+        missing_parser.feed(json.dumps(record) + "\n")
+    assert missing_parser.finish().tendency == dict.fromkeys(
+        PERSONA_TENDENCY_DIMENSIONS,
+        0,
+    )
+
+
 def test_repaired_stream_preserves_speech_and_dispatches_eof_tail():
     import asyncio
 
@@ -731,16 +771,10 @@ def test_persona_expression_schema_contains_canonical_structured_fields():
     assert segment_schema["required"] == [
         "speech",
         "actions",
-        "tendency",
     ]
     tendency = segment_schema["properties"]["tendency"]
-    assert tendency["additionalProperties"] is False
-    assert tendency["required"] == list(PERSONA_TENDENCY_DIMENSIONS)
-    assert all(
-        tendency["properties"][dimension]
-        == {"type": "integer", "minimum": 0, "maximum": 10}
-        for dimension in PERSONA_TENDENCY_DIMENSIONS
-    )
+    assert "type" not in tendency
+    assert "description" in tendency
 
 
 def test_persona_expression_accepts_inclusive_tendency_boundaries():
@@ -799,8 +833,6 @@ def test_persona_expression_parser_clamps_out_of_range_tendency_values():
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("tendency", {**dict.fromkeys(PERSONA_TENDENCY_DIMENSIONS, 0), "Joy": True}),
-        ("tendency", json.dumps(dict.fromkeys(PERSONA_TENDENCY_DIMENSIONS, 0))),
         ("actions", [{"name": "lower_head"}]),
         ("actions", json.dumps(["lower_head"])),
         ("spoken_reply", "legacy"),
@@ -827,6 +859,80 @@ def test_persona_expression_rejects_invalid_or_legacy_tool_fields(field, value):
             llm_response=response,
             output_contract=build_persona_expression_output_contract(),
         )
+
+
+def test_persona_expression_normalizes_incomplete_tendency_without_rejecting_reply():
+    payload = _persona_payload("hello")
+    payload["segments"][0]["tendency"] = {
+        "Joy": "3",
+        "Trust": 2.6,
+        "Fear": True,
+        "Unexpected": 10,
+    }
+    response = LLMResponse(
+        role="assistant",
+        completion_text="",
+        tools_call_name=["persona_expression"],
+        tools_call_args=[payload],
+    )
+
+    result = extract_persona_expression_result(
+        "",
+        llm_response=response,
+        output_contract=build_persona_expression_output_contract(),
+    )
+
+    assert result.speech == "hello"
+    assert result.tendency == {
+        "Joy": 3,
+        "Trust": 3,
+        "Fear": 0,
+        "Surprise": 0,
+        "Sadness": 0,
+        "Disgust": 0,
+        "Anger": 0,
+        "Anticipation": 0,
+    }
+
+
+def test_persona_expression_accepts_missing_tendency():
+    payload = _persona_payload("hello")
+    payload["segments"][0]["tendency"] = "not-an-object"
+
+    response = LLMResponse(
+        role="assistant",
+        completion_text="",
+        tools_call_name=["persona_expression"],
+        tools_call_args=[payload],
+    )
+
+    result = extract_persona_expression_result(
+        "",
+        llm_response=response,
+        output_contract=build_persona_expression_output_contract(),
+    )
+
+    assert result.speech == "hello"
+    assert result.tendency == dict.fromkeys(PERSONA_TENDENCY_DIMENSIONS, 0)
+
+    missing_payload = _persona_payload("hello again")
+    del missing_payload["segments"][0]["tendency"]
+    missing_response = LLMResponse(
+        role="assistant",
+        completion_text="",
+        tools_call_name=["persona_expression"],
+        tools_call_args=[missing_payload],
+    )
+    missing_result = extract_persona_expression_result(
+        "",
+        llm_response=missing_response,
+        output_contract=build_persona_expression_output_contract(),
+    )
+    assert missing_result.speech == "hello again"
+    assert missing_result.tendency == dict.fromkeys(
+        PERSONA_TENDENCY_DIMENSIONS,
+        0,
+    )
 
 
 def test_persona_expression_tool_call_rejects_extra_top_level_fields():

@@ -50,10 +50,11 @@ def build_persona_segment_stream_prompt(
         '第一条必须是 {"record":"header","turn_action":"..."}；'
         f"turn_action 必须从 {action_choices} 中选择，并遵守本轮回复规则。"
         '每段依次输出 {"record":"segment_start","actions":[],"tendency":{...}}，'
+        "tendency 是可选的辅助情绪提示，缺失或格式不准确时按中性处理；"
         '零到多条 {"record":"speech_delta","text":"本段连续文本"}，'
         '再输出 {"record":"segment_end"}。'
-        'tendency 必须且只能包含八维整数，键为 '
-        f"{dimensions}，取值 0 到 10。"
+        "若输出 tendency，建议使用八维整数，键为 "
+        f"{dimensions}，取值 0 到 10；不应因该字段缺失或格式不准确而中断回复。"
         '最后必须且只能输出 {"record":"finish","effect_calls":[]}。'
         "每个 JSON 对象中的字段名只能出现一次；禁止重复键。"
         "同一 segment 内的 speech_delta 按原文顺序拼接。"

@@ -7,7 +7,6 @@ from typing import Any
 from astrbot.core.plugin_admission import is_hard_contribution
 
 from .effects import PersonaEffectSpec, normalize_persona_effect_parameters_schema
-from .persona_expression_types import PERSONA_TENDENCY_DIMENSIONS
 from .types import PersonalResponseAction
 
 _PERSONA_SEGMENT_GUIDANCE = "按说话时动作或情绪变化分段；没有状态变化时不必拆段，不为凑段数重复文本或添加动作。"
@@ -15,7 +14,10 @@ _PERSONA_ACTION_GUIDANCE = (
     "actions 是同段同时发生的简单动作意图数组，可含自然方向；先后配合话语的动作须拆段。"
     "不写角度、坐标、速度、时长或插件 effect 数据。"
 )
-_PERSONA_TENDENCY_GUIDANCE = "tendency 只评估这一段内容引起的情绪强度，不计入之前积累的情绪，不照抄参考状态数值。"
+_PERSONA_TENDENCY_GUIDANCE = (
+    "tendency 是可选的辅助情绪提示，只评估这一段内容引起的情绪强度，"
+    "不计入之前积累的情绪，不照抄参考状态数值；缺失或格式不准确时按中性处理。"
+)
 
 
 def build_persona_expression_tool_parameters(
@@ -36,21 +38,13 @@ def build_persona_expression_tool_parameters(
                 "description": _PERSONA_ACTION_GUIDANCE,
             },
             "tendency": {
-                "type": "object",
                 "description": _PERSONA_TENDENCY_GUIDANCE,
-                "additionalProperties": False,
-                "properties": {
-                    dimension: {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 10,
-                    }
-                    for dimension in PERSONA_TENDENCY_DIMENSIONS
-                },
-                "required": list(PERSONA_TENDENCY_DIMENSIONS),
+                # Tendency is an auxiliary hint. Keep the field documented,
+                # while allowing providers to omit it or return a loosely
+                # typed JSON value so core response fields remain usable.
             },
         },
-        "required": ["speech", "actions", "tendency"],
+        "required": ["speech", "actions"],
     }
     properties: dict[str, Any] = {
         "segments": {

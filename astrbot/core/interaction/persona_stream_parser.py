@@ -234,7 +234,9 @@ class PersonaSegmentStreamParser:
                 )
             if self._current_segment is not None:
                 raise InteractionExpressionError("persona_stream_nested_segment")
-            if set(record) != {"record", "actions", "tendency"}:
+            if set(record) - {"record", "actions", "tendency"}:
+                raise InteractionExpressionError("persona_stream_invalid_segment_start")
+            if "actions" not in record:
                 raise InteractionExpressionError("persona_stream_invalid_segment_start")
             if len(self._segments) >= self.MAX_SEGMENTS:
                 raise InteractionExpressionError("persona_stream_too_many_segments")
