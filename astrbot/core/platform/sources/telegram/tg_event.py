@@ -117,7 +117,8 @@ class TelegramPlatformEvent(AstrMessageEvent):
         payload: dict[str, Any],
     ) -> None:
         """按 Telegram 限制切分文本后逐段发送。"""
-        for chunk in cls._split_message(text):
+        chunks = [chunk for chunk in cls._split_message(text) if chunk.strip()]
+        for chunk in chunks:
             try:
                 markdown_text = telegramify_markdown.markdownify(
                     chunk,

@@ -482,6 +482,43 @@ async def test_telegram_final_segment_splits_long_plaintext_when_markdown_fails(
 
 
 @pytest.mark.asyncio
+async def test_telegram_text_chunks_skip_blank_chunks():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    client = MagicMock()
+    client.send_message = AsyncMock()
+    body = "A" * (TelegramPlatformEvent.MAX_MESSAGE_LENGTH + 10)
+
+    await TelegramPlatformEvent._send_text_chunks(
+        client,
+        "\n\n" + body,
+        {"chat_id": "123456"},
+    )
+
+    sent = [call.kwargs["text"] for call in client.send_message.await_args_list]
+    assert sent == [
+        "A" * TelegramPlatformEvent.MAX_MESSAGE_LENGTH,
+        "A" * 10,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_telegram_keeps_mention_on_whitespace_only_text():
+    TelegramPlatformEvent = _load_telegram_platform_event()
+    MessageChain = _load_telegram_module(
+        "astrbot.core.platform.sources.telegram.tg_event"
+    ).MessageChain
+    client = MagicMock()
+    client.send_message = AsyncMock()
+    client.send_chat_action = AsyncMock()
+    message = MessageChain([Comp.At(qq="123", name="alice"), Comp.Plain("  ")])
+
+    await TelegramPlatformEvent.send_with_client(client, message, "123456")
+
+    client.send_message.assert_awaited_once()
+    assert client.send_message.await_args.kwargs["text"].strip() == "@alice"
+
+
+@pytest.mark.asyncio
 async def test_telegram_group_stream_splits_long_delta_before_sending():
     TelegramPlatformEvent = _load_telegram_platform_event()
     MessageChain = _load_telegram_module(

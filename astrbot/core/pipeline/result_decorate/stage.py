@@ -283,11 +283,17 @@ class ResultDecorateStage(Stage):
                                 )
                             else:  # regex 模式
                                 try:
-                                    split_response = re.findall(
-                                        policy.regex,
-                                        comp.text,
-                                        re.DOTALL | re.MULTILINE,
+                                    pattern = re.compile(
+                                        policy.regex, re.DOTALL | re.MULTILINE
                                     )
+                                    if pattern.groups > 1:
+                                        split_response = [
+                                            match.group(0)
+                                            for match in pattern.finditer(comp.text)
+                                            if match.end() > match.start()
+                                        ]
+                                    else:
+                                        split_response = pattern.findall(comp.text)
                                 except re.error:
                                     logger.error(
                                         f"分段回复正则表达式错误，使用默认分段方式: {traceback.format_exc()}",

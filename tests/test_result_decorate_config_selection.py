@@ -84,3 +84,34 @@ async def test_result_decorate_uses_frozen_turn_configuration_not_pipeline_defau
     await stage.process(event)
 
     assert event.get_result().chain == [Plain("selected: reply")]
+
+
+@pytest.mark.asyncio
+async def test_result_decorate_regex_with_multiple_capture_groups_keeps_full_matches():
+    event = _Event()
+    event.set_result(MessageEventResult().message("1、收到。2、你呢？还有一条"))
+    config = _config(reply_prefix="")
+    segmented_reply = config["platform_settings"]["segmented_reply"]
+    segmented_reply.update(
+        {
+            "enable": True,
+            "words_count_threshold": 100,
+            "regex": r"(?:\d+、)?([^。！？]+)([。！？]|$)",
+        }
+    )
+    stage = ResultDecorateStage()
+    await stage.initialize(
+        SimpleNamespace(
+            astrbot_config=config,
+            pre_output_processor=None,
+            plugin_manager=SimpleNamespace(context=SimpleNamespace()),
+        )
+    )
+
+    await stage.process(event)
+
+    assert event.get_result().chain == [
+        Plain("1、收到。"),
+        Plain("2、你呢？"),
+        Plain("还有一条"),
+    ]
