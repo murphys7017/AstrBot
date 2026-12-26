@@ -55,7 +55,7 @@ from astrbot.core.provider.modalities import (
     log_context_sanitize_stats,
     sanitize_contexts_by_modalities,
 )
-from astrbot.core.provider.provider import Provider
+from astrbot.core.provider.provider import Provider, supports_text_chat_stream
 from astrbot.core.utils.async_generator import iterate_in_task
 
 from ..context.compressor import ContextCompressor
@@ -621,9 +621,34 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         if include_model:
             # For primary provider we keep explicit model selection if provided.
             payload["model"] = self.req.model
-        if self.streaming:
-            async for resp in self._iter_provider_text_chat_stream(**payload):
-                yield resp
+        supports_streaming_request = getattr(
+            self.provider,
+            "supports_streaming_request",
+            None,
+        )
+        should_stream_request = (
+            supports_streaming_request() is True
+            if callable(supports_streaming_request)
+            else supports_text_chat_stream(self.provider)
+        )
+        if should_stream_request:
+            stream_started = False
+            try:
+                async for resp in self._iter_provider_text_chat_stream(
+                    emit_chunks=self.streaming,
+                    **payload,
+                ):
+                    stream_started = True
+                    yield resp
+            except NotImplementedError:
+                if stream_started:
+                    raise
+                logger.warning(
+                    "Provider %s did not implement streaming requests; "
+                    "falling back to non-streaming chat.",
+                    self.provider.provider_config.get("id", "<unknown>"),
+                )
+                yield await self._call_provider_text_chat(**payload)
         else:
             yield await self._call_provider_text_chat(**payload)
 
@@ -795,6 +820,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
     async def _iter_provider_text_chat_stream(
         self,
+        *,
+        emit_chunks: bool = True,
         **payload: T.Any,
     ) -> T.AsyncGenerator[LLMResponse, None]:
         stream = self.provider.text_chat_stream(**payload)
@@ -805,7 +832,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 async for response in stream:
                     if response.usage is not None:
                         latest_response = response
-                    yield response
+                    if emit_chunks or not response.is_chunk:
+                        yield response
                 completed = True
             else:
                 while True:
@@ -817,7 +845,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         break
                     if response.usage is not None:
                         latest_response = response
-                    yield response
+                    if emit_chunks or not response.is_chunk:
+                        yield response
         finally:
             await self._close_executor(stream)
             if latest_response is not None:

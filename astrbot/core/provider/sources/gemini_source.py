@@ -258,18 +258,15 @@ class ProviderGoogleGenAI(Provider):
         tool_choice: Literal["auto", "required"] = "auto",
         system_instruction: str | None = None,
         modalities: list[str] | None = None,
+        *,
+        streaming: bool = False,
     ) -> types.GenerateContentConfig:
         """准备查询配置"""
         if not modalities:
             modalities = ["TEXT"]
 
-        # 流式输出不支持图片模态
-        if (
-            self.provider_settings.get("streaming_response", False)
-            and "IMAGE" in modalities
-        ):
-            logger.warning("流式输出不支持图片模态，已自动降级为文本模态")
-            modalities = ["TEXT"]
+        if streaming and "IMAGE" in modalities:
+            raise ValueError("Streaming requests do not support IMAGE modality.")
 
         tool_list: list[types.Tool] | None = []
         model_name = cast(str, payloads.get("model", self.get_model()))
@@ -797,6 +794,7 @@ class ProviderGoogleGenAI(Provider):
                     payloads.get("tool_choice", "auto"),
                     system_instruction,
                     modalities,
+                    streaming=False,
                 )
                 async with self._conversation_header(conversation_id):
                     result = await self.client.models.generate_content(
@@ -924,6 +922,7 @@ class ProviderGoogleGenAI(Provider):
                     tools,
                     payloads.get("tool_choice", "auto"),
                     system_instruction,
+                    streaming=True,
                 )
                 result = await self.client.models.generate_content_stream(
                     model=model,
@@ -1178,6 +1177,10 @@ class ProviderGoogleGenAI(Provider):
         compiled_output_contract: CompiledOutputContract | None = None,
         **kwargs,
     ) -> AsyncGenerator[LLMResponse, None]:
+        if self.provider_config.get("gm_resp_image_modal", False):
+            raise NotImplementedError(
+                "Gemini image response modality does not support streaming requests."
+            )
         conversation_id = kwargs.pop("conversation_id", None)
         self.ensure_output_contract_supported(
             output_contract=output_contract,
@@ -1234,6 +1237,11 @@ class ProviderGoogleGenAI(Provider):
                 if await self._handle_api_error(e, keys):
                     continue
                 break
+
+    def supports_streaming_request(self) -> bool:
+        if self.provider_config.get("gm_resp_image_modal", False):
+            return False
+        return super().supports_streaming_request()
 
     async def get_models(self):
         try:

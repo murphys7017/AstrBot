@@ -247,7 +247,10 @@ ID 白名单。填写后，将只处理所填写的 ID 发来的消息事件。�
 
 > 此配置项仅在 `data/cmd_config.json` 中生效，AstrBot 不会读取 `data/config/` 目录下的配置文件中的此项。
 
-已配置的模型服务提供商的配置列表。
+已配置的模型服务提供商的配置列表。聊天类服务商支持高级选项
+`streaming_request`（布尔值，默认 `true`），用于控制 AstrBot 向上游模型发起请求时是否使用流式接口；
+它与回复给平台的 `streaming_response` 相互独立。对于不支持流式或 SSE 工具调用异常的中转，可将其设为
+`false` 回退到非流式请求。启用 `gm_resp_image_modal` 的 Gemini 服务商会自动使用非流式请求。
 
 ### `provider_settings`
 
@@ -322,7 +325,9 @@ Brave 搜索引擎的 API Key 列表。使用 `brave` 作为网页搜索提供�
 
 #### `provider_settings.streaming_response`
 
-是否启用流式响应。默认为 `false`。启用后，模型的回复会实时类似打字机的效果发送给用户。此配置项仅在 WebChat、Telegram、飞书平台生效。
+是否启用流式响应输出。默认为 `false`。该选项只控制 AstrBot 向平台交付回复的方式，与
+`provider.streaming_request` 相互独立。启用后，模型的回复会实时类似打字机的效果发送给用户。
+此配置项仅在 WebChat、Telegram、飞书平台生效。
 
 #### `provider_settings.show_tool_use_status`
 

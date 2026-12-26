@@ -2388,6 +2388,10 @@
         "description": "Timeout",
         "hint": "Timeout in seconds."
       },
+      "streaming_request": {
+        "description": "Streaming request",
+        "hint": "Always use the provider's streaming API, then stream or aggregate the reply according to AstrBot's output settings. Disable this for relays that do not support streaming or have broken SSE tool calls."
+      },
       "mimo-stt-system-prompt": {
         "description": "System prompt",
         "hint": "System prompt used to guide MiMo STT transcription behavior."

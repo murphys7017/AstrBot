@@ -2842,6 +2842,11 @@ CONFIG_METADATA_2 = {
                         "type": "int",
                         "hint": "超时时间，单位为秒。",
                     },
+                    "streaming_request": {
+                        "description": "流式请求",
+                        "type": "bool",
+                        "hint": "启用后始终以流式接口请求供应商，再由 AstrBot 按输出设置推送或聚合；关闭后改用非流式请求，适用于不支持流式或 SSE 工具调用异常的中转。",
+                    },
                     "stepfun-tts-voice": {
                         "description": "音色 ID",
                         "type": "string",

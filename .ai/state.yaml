@@ -72,7 +72,11 @@ self_upstream_absorption_20261218:
     handling, blank-chunk filtering, and whitespace-only mention handling are
     already implemented locally. The Telegram keyboard-placement portion
     depends on an inline-keyboard send path not present in this checkout and
-    was not ported.
+    was not ported. Adapted upstream cb0da065f provider streaming separation:
+    chat-capable providers now use streaming requests by default even when
+    platform delivery is aggregated, with a per-provider streaming_request
+    opt-out; Gemini image-response providers automatically stay non-streaming.
+    Added Dashboard metadata/defaults and bilingual configuration guidance.
   validation: >-
     Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
     compileall, and git diff --check. Dashboard vue-tsc and production build
@@ -112,7 +116,11 @@ self_upstream_absorption_20261218:
     The complete tool-loop runner module passed (56 tests); the result-decoration
     suite passed (2), and focused Telegram blank-chunk and whitespace-mention
     cases passed (2). Ruff and git diff --check passed for the runner adaptation.
-    No live provider call was made.
+    No live provider call was made. The streaming separation adaptation passed
+    runner tests (58), Gemini provider tests (24), Ruff, compileall, locale JSON
+    parsing, git diff --check, and the Dashboard production build (2727 modules
+    transformed). The build retains the existing mdi-platform and mdi-subset
+    icon scan warnings.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.

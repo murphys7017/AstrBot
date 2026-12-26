@@ -763,6 +763,94 @@ async def test_max_step_with_streaming(
 
 
 @pytest.mark.asyncio
+async def test_non_streaming_delivery_drains_provider_stream_without_publishing_chunks(
+    runner, mock_tool_executor, mock_hooks
+):
+    class StreamingProvider(MockProvider):
+        def __init__(self):
+            super().__init__()
+            self.provider_config["streaming_request"] = True
+            self.stream_calls = 0
+            self.text_calls = 0
+
+        async def text_chat(self, **kwargs):
+            self.text_calls += 1
+            return LLMResponse(role="assistant", completion_text="non-stream")
+
+        async def text_chat_stream(self, **kwargs):
+            self.stream_calls += 1
+            yield LLMResponse(
+                role="assistant",
+                completion_text="partial",
+                is_chunk=True,
+            )
+            yield LLMResponse(
+                role="assistant",
+                completion_text="final",
+                is_chunk=False,
+                usage=TokenUsage(input_other=1, output=1),
+            )
+
+    provider = StreamingProvider()
+    request = ProviderRequest(prompt="hello", contexts=[])
+    await runner.reset(
+        provider=provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    responses = [response async for response in runner.step_until_done(1)]
+
+    assert provider.stream_calls == 1
+    assert provider.text_calls == 0
+    assert not any(response.type == "streaming_delta" for response in responses)
+    assert any(
+        response.type == "llm_result"
+        and response.data["chain"].get_plain_text() == "final"
+        for response in responses
+    )
+
+
+@pytest.mark.asyncio
+async def test_provider_can_disable_streaming_requests(
+    runner, mock_tool_executor, mock_hooks
+):
+    class NonStreamingProvider(MockProvider):
+        def __init__(self):
+            super().__init__()
+            self.provider_config["streaming_request"] = False
+            self.stream_calls = 0
+            self.text_calls = 0
+
+        async def text_chat(self, **kwargs):
+            self.text_calls += 1
+            return LLMResponse(role="assistant", completion_text="final")
+
+        async def text_chat_stream(self, **kwargs):
+            self.stream_calls += 1
+            yield LLMResponse(role="assistant", completion_text="unexpected")
+
+    provider = NonStreamingProvider()
+    request = ProviderRequest(prompt="hello", contexts=[])
+    await runner.reset(
+        provider=provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=mock_tool_executor,
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    [response async for response in runner.step_until_done(1)]
+
+    assert provider.text_calls == 1
+    assert provider.stream_calls == 0
+
+
+@pytest.mark.asyncio
 async def test_empty_messages_after_on_agent_begin_skip_provider(
     runner, mock_provider, provider_request, mock_tool_executor
 ):

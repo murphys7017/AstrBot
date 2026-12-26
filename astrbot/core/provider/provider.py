@@ -85,6 +85,12 @@ class Provider(AbstractProvider):
         super().__init__(provider_config)
         self.provider_settings = provider_settings
 
+    def supports_streaming_request(self) -> bool:
+        """Return whether the provider should use its streaming chat API."""
+        if self.provider_config.get("streaming_request", True) is False:
+            return False
+        return supports_text_chat_stream(self)
+
     def supports_output_contract_strategy(
         self,
         strategy: str,

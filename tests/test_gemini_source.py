@@ -96,6 +96,30 @@ async def test_gemini_custom_extra_body_rejects_unknown_parameters():
 
 
 @pytest.mark.asyncio
+async def test_gemini_image_response_keeps_image_modality_for_non_streaming_requests():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {"gm_resp_image_modal": True}
+    provider.provider_settings = {"streaming_response": True}
+    provider.model_name = "gemini-test"
+    provider.safety_settings = []
+
+    config = await provider._prepare_query_config(
+        {"model": "gemini-test"},
+        modalities=["TEXT", "IMAGE"],
+        streaming=False,
+    )
+
+    assert config.response_modalities == ["TEXT", "IMAGE"]
+    assert provider.supports_streaming_request() is False
+    with pytest.raises(ValueError, match="IMAGE modality"):
+        await provider._prepare_query_config(
+            {"model": "gemini-test"},
+            modalities=["TEXT", "IMAGE"],
+            streaming=True,
+        )
+
+
+@pytest.mark.asyncio
 async def test_gemini_native_json_probe_does_not_retry_inside_query():
     provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
     provider.provider_config = {}

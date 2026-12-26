@@ -247,7 +247,12 @@ Whether to ignore @all messages. Default is `false`. When enabled, the bot won't
 
 > This item only takes effect in `data/cmd_config.json`; AstrBot does not read this from configuration files in the `data/config/` directory.
 
-List of configured model service provider settings.
+List of configured model service provider settings. Chat providers support the
+advanced `streaming_request` option (boolean, default `true`) to control whether
+AstrBot uses the provider's streaming API. It is independent of
+`provider_settings.streaming_response`. Set it to `false` for relays without
+streaming support or with broken SSE tool calls. Gemini providers with
+`gm_resp_image_modal` enabled automatically use non-streaming requests.
 
 ### `provider_settings`
 
@@ -322,7 +327,11 @@ The number of conversation rounds to discard each time the `max_context_length` 
 
 #### `provider_settings.streaming_response`
 
-Whether to enable streaming responses. Default is `false`. When enabled, the model's reply is sent to the user in real-time with a typewriter effect. This only takes effect on WebChat, Telegram, and Lark platforms.
+Whether to enable streaming response delivery. Default is `false`. This only
+controls how AstrBot delivers the reply to the platform and is independent of
+`provider.streaming_request`. When enabled, the model's reply is sent to the
+user in real-time with a typewriter effect. This only takes effect on WebChat,
+Telegram, and Lark platforms.
 
 #### `provider_settings.show_tool_use_status`
 
