@@ -96,6 +96,12 @@ self_upstream_absorption_20261218:
     adaptation passed a full Vite production build (2727 modules transformed);
     vue-tsc was stopped after running without output for over a minute, and
     ESLint could not start because this checkout has no ESLint configuration.
+    Adapted the official inaccessible-plugin discovery fix to the local loader:
+    root scan errors remain visible, failed retries retain their ordinary or
+    reserved plugin root, and failed-plugin removal validates direct-child names
+    and detects broken symlinks. Seven focused plugin-manager cases passed and
+    scoped Ruff and diff checks passed. The full plugin-manager file reported
+    54 passed and 6 failures in existing activation, update, and reload fixtures.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.
@@ -107,6 +113,8 @@ self_upstream_absorption_20261218:
     The architecture review document remains unchanged and is included in the
     current user-requested workspace commit.
     Full live plugin reload and platform restart acceptance remains pending.
+    The full plugin-manager suite's six fixture failures remain outside this
+    adaptation; the targeted discovery, retry, and uninstall cases pass.
     Existing unrelated state entries and user data remain preserved.
 
 self_upstream_absorption_20261217:

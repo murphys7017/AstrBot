@@ -367,8 +367,6 @@ class PluginManager:
             (self.plugin_store_path, False),
             (self.reserved_plugin_path, True),
         ):
-            if not os.path.exists(root):
-                continue
             for plugin in self._get_modules(root):
                 plugin["reserved"] = reserved
                 plugins.append(plugin)
@@ -1252,12 +1250,22 @@ class PluginManager:
             if dir_name not in self.failed_plugin_dict:
                 return False, "插件不存在于失败列表中"
 
-            self._cleanup_plugin_state(dir_name)
+            record = self.failed_plugin_dict[dir_name]
+            reserved = isinstance(record, dict) and bool(
+                record.get("reserved", False),
+            )
+            self._cleanup_plugin_state(dir_name, reserved)
 
-            plugin_path = os.path.join(self.plugin_store_path, dir_name)
+            plugin_root = (
+                self.reserved_plugin_path if reserved else self.plugin_store_path
+            )
+            plugin_path = os.path.join(plugin_root, dir_name)
             await self._ensure_plugin_requirements(plugin_path, dir_name)
 
-            success, error = await self.load(specified_dir_name=dir_name)
+            success, error = await self.load(
+                specified_dir_name=dir_name,
+                specified_reserved=reserved,
+            )
             if success:
                 self.failed_plugin_dict.pop(dir_name, None)
                 self._rebuild_failed_plugin_info()
@@ -1405,6 +1413,8 @@ class PluginManager:
         specified_module_path=None,
         specified_dir_name=None,
         ignore_version_check: bool = False,
+        *,
+        specified_reserved: bool | None = None,
     ):
         """载入插件。
         当 specified_module_path 或者 specified_dir_name 不为 None 时，只载入指定的插件。
@@ -1427,6 +1437,9 @@ class PluginManager:
         plugin_modules = []
         discovery_load_error = False
         for module in discovered_modules:
+            reserved = bool(module.get("reserved", False))
+            if specified_reserved is not None and reserved != specified_reserved:
+                continue
             if "scan_error" in module:
                 logger.error(module["scan_error"])
                 discovery_load_error = True
@@ -1441,7 +1454,15 @@ class PluginManager:
             if not root_dir_name:
                 discovery_load_error = True
                 continue
-            reserved = bool(module.get("reserved", False))
+            if specified_module_path:
+                namespace = (
+                    "astrbot.builtin_stars" if reserved else "data.plugins"
+                )
+                if specified_module_path not in (
+                    f"{namespace}.{root_dir_name}.main",
+                    f"{namespace}.{root_dir_name}.{root_dir_name}",
+                ):
+                    continue
             plugin_root = (
                 self.reserved_plugin_path if reserved else self.plugin_store_path
             )
@@ -2260,6 +2281,16 @@ class PluginManager:
     ) -> None:
         """卸载加载失败的插件（按目录名）。"""
         async with self._pm_lock:
+            if (
+                not isinstance(dir_name, str)
+                or not dir_name
+                or dir_name in {".", ".."}
+                or Path(dir_name).is_absolute()
+                or Path(dir_name).drive
+                or Path(dir_name).name != dir_name
+            ):
+                raise ValueError("Invalid plugin directory name")
+
             failed_info = self.failed_plugin_dict.get(dir_name)
             if not failed_info:
                 raise Exception(
@@ -2274,20 +2305,20 @@ class PluginManager:
             self._cleanup_plugin_state(dir_name)
 
             plugin_path = os.path.join(self.plugin_store_path, dir_name)
-            if os.path.exists(plugin_path):
-                try:
-                    remove_dir(plugin_path)
-                except Exception as e:
-                    raise Exception(
-                        format_plugin_error(
-                            "failed_plugin_dir_remove_error",
-                            error=f"{e!s}",
-                        ),
-                    )
-            else:
+            try:
+                Path(plugin_path).lstat()
+                remove_dir(plugin_path)
+            except FileNotFoundError:
                 logger.debug(
                     "插件目录不存在，视为已部分卸载状态，继续清理失败插件记录和可选产物: %s",
                     plugin_path,
+                )
+            except Exception as e:
+                raise Exception(
+                    format_plugin_error(
+                        "failed_plugin_dir_remove_error",
+                        error=f"{e!s}",
+                    ),
                 )
 
             plugin_label = dir_name

@@ -578,8 +578,12 @@ def _clear_module_cache():
 
 
 def _build_load_mock(events):
-    async def mock_load(specified_dir_name=None, ignore_version_check=False):
-        del ignore_version_check
+    async def mock_load(
+        specified_dir_name=None,
+        ignore_version_check=False,
+        specified_reserved=None,
+    ):
+        del ignore_version_check, specified_reserved
         events.append(("load", specified_dir_name or TEST_PLUGIN_DIR))
         return True, ""
 
@@ -823,14 +827,32 @@ async def test_install_plugin_from_file_dependency_install_flow(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dependency_install_fails", [False, True])
+@pytest.mark.parametrize("reserved", [False, True])
 async def test_reload_failed_plugin_dependency_install_flow(
     plugin_manager_pm: PluginManager,
     local_updator: Path,
     monkeypatch,
     dependency_install_fails: bool,
+    reserved: bool,
+    tmp_path: Path,
 ):
     _write_requirements(local_updator)
-    plugin_manager_pm.failed_plugin_dict[TEST_PLUGIN_DIR] = {"error": "init fail"}
+    plugin_path = local_updator
+    plugin_manager_pm.failed_plugin_dict[TEST_PLUGIN_DIR] = {
+        "error": "init fail",
+        "reserved": reserved,
+    }
+    if reserved:
+        plugin_path = tmp_path / "reserved_plugins" / TEST_PLUGIN_DIR
+        plugin_path.mkdir(parents=True)
+        _write_local_test_plugin(plugin_path, TEST_PLUGIN_REPO)
+        _write_requirements(plugin_path)
+        monkeypatch.setattr(
+            plugin_manager_pm,
+            "reserved_plugin_path",
+            str(plugin_path.parent),
+        )
+
     events = []
     _mock_missing_requirements(monkeypatch, {"networkx"})
 
@@ -840,6 +862,7 @@ async def test_reload_failed_plugin_dependency_install_flow(
     )
 
     def mock_load_and_register(*args, **kwargs):
+        assert kwargs["specified_reserved"] is reserved
         cast(Any, plugin_manager_pm.context).stars.append(MockStar())
         return _build_load_mock(events)(*args, **kwargs)
 
@@ -851,7 +874,7 @@ async def test_reload_failed_plugin_dependency_install_flow(
         assert len(events) == 1
         _assert_dependency_install_event_matches(
             events[0],
-            expected_original_path=local_updator / "requirements.txt",
+            expected_original_path=plugin_path / "requirements.txt",
             expected_content="networkx\n",
         )
     else:
@@ -859,10 +882,73 @@ async def test_reload_failed_plugin_dependency_install_flow(
         assert len(events) == 2
         _assert_dependency_install_event_matches(
             events[0],
-            expected_original_path=local_updator / "requirements.txt",
+            expected_original_path=plugin_path / "requirements.txt",
             expected_content="networkx\n",
         )
         assert events[1] == ("load", TEST_PLUGIN_DIR)
+
+
+def test_plugin_module_scan_keeps_root_scan_errors(
+    plugin_manager_pm: PluginManager,
+    monkeypatch,
+):
+    errors = []
+
+    def scan(root):
+        if root == plugin_manager_pm.plugin_store_path:
+            errors.append(root)
+            return [{"scan_error": "plugin root is inaccessible"}]
+        return []
+
+    monkeypatch.setattr(plugin_manager_pm, "_get_modules", scan)
+
+    modules = plugin_manager_pm._get_plugin_modules()
+
+    assert errors == [plugin_manager_pm.plugin_store_path]
+    assert modules == [
+        {
+            "scan_error": "plugin root is inaccessible",
+            "reserved": False,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_uninstall_failed_plugin_rejects_directory_traversal(
+    plugin_manager_pm: PluginManager,
+):
+    plugin_root = Path(plugin_manager_pm.plugin_store_path)
+    outside_dir = plugin_root.parent / "outside_plugin"
+    outside_dir.mkdir()
+    marker = outside_dir / "keep.txt"
+    marker.write_text("preserve", encoding="utf-8")
+    dir_name = f"..{os.sep}{outside_dir.name}"
+    plugin_manager_pm.failed_plugin_dict[dir_name] = {"error": "init fail"}
+
+    with pytest.raises(ValueError, match="Invalid plugin directory name"):
+        await plugin_manager_pm.uninstall_failed_plugin(dir_name)
+
+    assert marker.read_text(encoding="utf-8") == "preserve"
+    assert dir_name in plugin_manager_pm.failed_plugin_dict
+
+
+@pytest.mark.asyncio
+async def test_uninstall_failed_plugin_removes_broken_symlink(
+    plugin_manager_pm: PluginManager,
+    tmp_path: Path,
+):
+    plugin_root = Path(plugin_manager_pm.plugin_store_path)
+    broken_link = plugin_root / "broken_plugin"
+    try:
+        broken_link.symlink_to(tmp_path / "missing_plugin", target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"symlink creation is unavailable: {exc}")
+    plugin_manager_pm.failed_plugin_dict[broken_link.name] = {"error": "init fail"}
+
+    await plugin_manager_pm.uninstall_failed_plugin(broken_link.name)
+
+    assert not broken_link.is_symlink()
+    assert broken_link.name not in plugin_manager_pm.failed_plugin_dict
 
 
 @pytest.mark.asyncio
