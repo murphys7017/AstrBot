@@ -40,6 +40,11 @@ from astrbot.core.utils.network_utils import is_connection_error, log_connection
 from ..headers import build_conversation_headers
 from ..register import register_provider_adapter
 
+_SERVER_SIDE_PART_ATTRS = (
+    "executable_code",
+    "code_execution_result",
+)
+
 
 class SuppressNonTextPartsWarning(logging.Filter):
     """过滤 Gemini SDK 中的非文本部分警告"""
@@ -111,6 +116,18 @@ class ProviderGoogleGenAI(Provider):
         self._init_client()
         self.set_model(provider_config.get("model", "unknown"))
         self._init_safety_settings()
+
+    def _get_replay_endpoint(self) -> str:
+        client = getattr(self, "client", None)
+        api_client = getattr(client, "_api_client", None) if client else None
+        http_options = getattr(api_client, "_http_options", None)
+        base_url = getattr(http_options, "base_url", None)
+        return str(
+            base_url
+            or getattr(self, "api_base", None)
+            or (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://generativelanguage.googleapis.com"
+        )
 
     def supports_output_format_test_mode(
         self, output_format: str, mode: str
@@ -449,6 +466,7 @@ class ProviderGoogleGenAI(Provider):
 
     async def _prepare_conversation(self, payloads: dict) -> list[types.Content]:
         """准备 Gemini SDK 的 Content 列表"""
+        expected_origin = self.get_replay_origin(model=payloads.get("model"))
 
         def create_text_part(text: str) -> types.Part:
             content_a = text if text else " "
@@ -525,14 +543,18 @@ class ProviderGoogleGenAI(Provider):
                     for part in content:
                         # for most cases, assistant content only contains two parts: think and text
                         if part.get("type") == "think":
-                            thinking_signature = part.get("encrypted") or None
+                            if part.get("replay_origin") == expected_origin:
+                                thinking_signature = part.get("encrypted") or None
                         else:
                             text += str(part.get("text"))
 
                     if thinking_signature and isinstance(thinking_signature, str):
                         try:
-                            thinking_signature = base64.b64decode(thinking_signature)
-                        except Exception as e:
+                            thinking_signature = base64.b64decode(
+                                thinking_signature,
+                                validate=True,
+                            )
+                        except (TypeError, ValueError) as e:
                             logger.warning(
                                 f"Failed to decode google gemini thinking signature: {e}",
                                 exc_info=True,
@@ -542,6 +564,8 @@ class ProviderGoogleGenAI(Provider):
                         isinstance(tool, dict)
                         and isinstance(tool.get("extra_content"), dict)
                         and isinstance(tool["extra_content"].get("google"), dict)
+                        and tool["extra_content"]["google"].get("replay_origin")
+                        == expected_origin
                         and tool["extra_content"]["google"].get("thought_signature")
                         for tool in message.get("tool_calls", [])
                     )
@@ -556,7 +580,28 @@ class ProviderGoogleGenAI(Provider):
                         )
 
                 if not native_tool_enabled and "tool_calls" in message:
+                    tool_parts = []
                     for tool in message["tool_calls"]:
+                        extra_content = tool.get("extra_content")
+                        google_extra = (
+                            extra_content.get("google")
+                            if isinstance(extra_content, dict)
+                            else None
+                        )
+                        if not (
+                            isinstance(google_extra, dict)
+                            and google_extra.get("replay_origin") == expected_origin
+                        ):
+                            google_extra = {}
+                        for server_part in google_extra.get("server_parts") or []:
+                            try:
+                                tool_parts.append(types.Part.model_validate(server_part))
+                            except Exception as exc:
+                                logger.warning(
+                                    "Failed to restore Gemini server-side tool part: %s",
+                                    exc,
+                                )
+
                         part = types.Part.from_function_call(
                             name=tool["function"]["name"],
                             args=json.loads(tool["function"]["arguments"]),
@@ -564,15 +609,20 @@ class ProviderGoogleGenAI(Provider):
                         # we should set thought_signature back to part if exists
                         # for more info about thought_signature, see:
                         # https://ai.google.dev/gemini-api/docs/thought-signatures
-                        if "extra_content" in tool and tool["extra_content"]:
-                            ts_bs64 = (
-                                tool["extra_content"]
-                                .get("google", {})
-                                .get("thought_signature")
-                            )
-                            if ts_bs64:
-                                part.thought_signature = base64.b64decode(ts_bs64)
-                        parts.append(part)
+                        ts_bs64 = google_extra.get("thought_signature")
+                        if isinstance(ts_bs64, str) and ts_bs64:
+                            try:
+                                part.thought_signature = base64.b64decode(
+                                    ts_bs64,
+                                    validate=True,
+                                )
+                            except (TypeError, ValueError) as exc:
+                                logger.warning(
+                                    "Failed to decode Gemini tool thought signature: %s",
+                                    exc,
+                                )
+                        tool_parts.append(part)
+                    parts.extend(tool_parts)
                 if not parts:
                     logger.warning("assistant 角色的消息内容为空，已添加空格占位")
                     if native_tool_enabled and "tool_calls" in message:
@@ -654,6 +704,7 @@ class ProviderGoogleGenAI(Provider):
         llm_response: LLMResponse,
         *,
         validate_output: bool = True,
+        replay_origin: str | None = None,
     ) -> MessageChain:
         """处理内容部分并构建消息链"""
         if not candidate.content:
@@ -706,6 +757,7 @@ class ProviderGoogleGenAI(Provider):
             llm_response.reasoning_content = reasoning
 
         chain = []
+        server_side_parts: list[dict] = []
         part: types.Part
 
         # 暂时这样Fallback
@@ -739,7 +791,14 @@ class ProviderGoogleGenAI(Provider):
                 if part.thought_signature:
                     ts_bs64 = base64.b64encode(part.thought_signature).decode("utf-8")
                     llm_response.tools_call_extra_content[tool_call_id] = {
-                        "google": {"thought_signature": ts_bs64}
+                        "google": {
+                            "thought_signature": ts_bs64,
+                            **(
+                                {"replay_origin": replay_origin}
+                                if replay_origin
+                                else {}
+                            ),
+                        }
                     }
 
             if (
@@ -750,9 +809,20 @@ class ProviderGoogleGenAI(Provider):
             ):
                 chain.append(Comp.Image.fromBytes(part.inline_data.data))
 
-            if ts := part.thought_signature:
+            if any(getattr(part, attr, None) for attr in _SERVER_SIDE_PART_ATTRS):
+                server_side_parts.append(
+                    part.model_dump(exclude_none=True, mode="json")
+                )
+            elif ts := part.thought_signature:
                 # only keep the last thinking signature
                 llm_response.reasoning_signature = base64.b64encode(ts).decode("utf-8")
+                llm_response.replay_origin = replay_origin
+        if server_side_parts and llm_response.tools_call_ids:
+            google_extra = llm_response.tools_call_extra_content.setdefault(
+                llm_response.tools_call_ids[0], {}
+            ).setdefault("google", {})
+            google_extra["replay_origin"] = replay_origin
+            google_extra["server_parts"] = server_side_parts
         chain_result = MessageChain(chain=chain)
         llm_response.result_chain = chain_result
         if validate_output:
@@ -777,6 +847,7 @@ class ProviderGoogleGenAI(Provider):
         )
 
         model = payloads.get("model", self.get_model())
+        replay_origin = self.get_replay_origin(model=model)
 
         modalities = ["TEXT"]
         if self.provider_config.get("gm_resp_image_modal", False):
@@ -872,9 +943,11 @@ class ProviderGoogleGenAI(Provider):
         )
         llm_response.finish_reason = self._completion_reason_text(finish_reason)
         llm_response.completion_status = self._completion_status(finish_reason)
+        llm_response.replay_origin = replay_origin
         llm_response.result_chain = self._process_content_parts(
             result.candidates[0],
             llm_response,
+            replay_origin=replay_origin,
         )
         llm_response.id = result.response_id
         if result.usage_metadata:
@@ -893,6 +966,7 @@ class ProviderGoogleGenAI(Provider):
             None,
         )
         model = payloads.get("model", self.get_model())
+        replay_origin = self.get_replay_origin(model=model)
         conversation = await self._prepare_conversation(payloads)
         async with self._conversation_header(conversation_id):
             async for response in self._query_stream_impl(
@@ -901,6 +975,7 @@ class ProviderGoogleGenAI(Provider):
                 model=model,
                 conversation=conversation,
                 system_instruction=system_instruction,
+                replay_origin=replay_origin,
             ):
                 yield response
 
@@ -912,6 +987,7 @@ class ProviderGoogleGenAI(Provider):
         model: str,
         conversation: list[types.Content],
         system_instruction: str | None,
+        replay_origin: str,
     ) -> AsyncGenerator[LLMResponse, None]:
         """流式请求 Gemini API"""
         result = None
@@ -948,11 +1024,13 @@ class ProviderGoogleGenAI(Provider):
         # Accumulate the complete response text for the final response
         accumulated_text = ""
         accumulated_reasoning = ""
+        pending_server_side_parts: list[dict] = []
         final_response = None
         finish_reason = None
 
         async for chunk in result:
             llm_response = LLMResponse("assistant", is_chunk=True)
+            llm_response.replay_origin = replay_origin
 
             if not chunk.candidates:
                 logger.warning("Gemini stream chunk contains no candidates")
@@ -983,11 +1061,23 @@ class ProviderGoogleGenAI(Provider):
             ):
                 llm_response = LLMResponse("assistant", is_chunk=False)
                 llm_response.raw_completion = chunk
+                llm_response.replay_origin = replay_origin
                 llm_response.result_chain = self._process_content_parts(
                     candidate,
                     llm_response,
                     validate_output=False,
+                    replay_origin=replay_origin,
                 )
+                if pending_server_side_parts and llm_response.tools_call_ids:
+                    google_extra = llm_response.tools_call_extra_content.setdefault(
+                        llm_response.tools_call_ids[0], {}
+                    ).setdefault("google", {})
+                    google_extra["replay_origin"] = replay_origin
+                    google_extra["server_parts"] = [
+                        *pending_server_side_parts,
+                        *(google_extra.get("server_parts") or []),
+                    ]
+                    pending_server_side_parts.clear()
                 if accumulated_text or accumulated_reasoning:
                     parts = list(llm_response.result_chain.chain or [])
                     if accumulated_text:
@@ -1006,6 +1096,12 @@ class ProviderGoogleGenAI(Provider):
                     llm_response.usage = self._extract_usage(chunk.usage_metadata)
                 yield llm_response
                 return
+
+            pending_server_side_parts.extend(
+                part.model_dump(exclude_none=True, mode="json")
+                for part in candidate.content.parts
+                if any(getattr(part, attr, None) for attr in _SERVER_SIDE_PART_ATTRS)
+            )
 
             _f = False
 
@@ -1027,10 +1123,12 @@ class ProviderGoogleGenAI(Provider):
                 if candidate.content.parts:
                     final_response = LLMResponse("assistant", is_chunk=False)
                     final_response.raw_completion = chunk
+                    final_response.replay_origin = replay_origin
                     final_response.result_chain = self._process_content_parts(
                         candidate,
                         final_response,
                         validate_output=False,
+                        replay_origin=replay_origin,
                     )
                     final_response.id = chunk.response_id
                     final_response.finish_reason = self._completion_reason_text(
@@ -1050,6 +1148,7 @@ class ProviderGoogleGenAI(Provider):
                 is_chunk=False,
                 completion_status=self._completion_status(finish_reason),
                 finish_reason=self._completion_reason_text(finish_reason),
+                replay_origin=replay_origin,
             )
 
         # Set the complete accumulated reasoning in the final response

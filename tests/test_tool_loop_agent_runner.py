@@ -1850,6 +1850,63 @@ async def test_skills_like_requery_passes_extra_user_content_parts():
     assert parts[0].text == "<image_caption>一张猫的照片</image_caption>"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("use_fallback", "expected_model"),
+    [(False, "primary-model"), (True, None)],
+)
+async def test_skills_like_requery_uses_model_only_for_primary_provider(
+    use_fallback, expected_model
+):
+    captured_models = []
+
+    class RecordingProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            captured_models.append(kwargs.get("model"))
+            return LLMResponse(
+                role="assistant",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{"query": "actual"}],
+                tools_call_ids=["call_actual"],
+            )
+
+    primary = RecordingProvider()
+    fallback = RecordingProvider()
+    tool = FunctionTool(
+        name="test_tool",
+        description="Test",
+        parameters={"type": "object", "properties": {"query": {"type": "string"}}},
+        handler=AsyncMock(),
+    )
+    runner = ToolLoopAgentRunner()
+    await runner.reset(
+        provider=primary,
+        fallback_providers=[fallback],
+        request=ProviderRequest(
+            prompt="run",
+            model="primary-model",
+            func_tool=ToolSet(tools=[tool]),
+            contexts=[],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=cast(Any, MockToolExecutor()),
+        agent_hooks=MockHooks(),
+        tool_schema_mode="skills_like",
+    )
+    runner.provider = fallback if use_fallback else primary
+
+    await runner._resolve_tool_exec(
+        LLMResponse(
+            role="assistant",
+            tools_call_name=["test_tool"],
+            tools_call_args=[{"query": "select"}],
+            tools_call_ids=["call_select"],
+        )
+    )
+
+    assert captured_models == [expected_model]
+
+
 def test_skills_like_requery_preserves_existing_context_prefix():
     messages = [
         Message(role="system", content="stable system prompt"),
@@ -1928,6 +1985,7 @@ async def test_skills_like_requery_fallback_emits_streaming_delta():
 async def test_skills_like_requery_preserves_original_visible_reply():
     """Keep visible preamble but pair the re-query tool blocks with its result."""
 
+    replay_origin = "v1:anthropic-test"
     original_blocks = [
         {"type": "thinking", "thinking": "select", "signature": "sig-light"},
         {
@@ -1957,10 +2015,12 @@ async def test_skills_like_requery_preserves_original_visible_reply():
                     completion_text="先告诉用户我会查一下",
                     reasoning_content="选择工具",
                     reasoning_signature="sig-light",
+                    replay_origin=replay_origin,
                     tools_call_name=["test_tool"],
                     tools_call_args=[{"query": "light"}],
                     tools_call_ids=["call_light"],
                     anthropic_content_blocks=original_blocks,
+                    anthropic_content_blocks_origin=replay_origin,
                     usage=TokenUsage(input_other=10, output=5),
                 )
             if self.call_count == 2:
@@ -1969,10 +2029,12 @@ async def test_skills_like_requery_preserves_original_visible_reply():
                     completion_text="二次查询内部文本",
                     reasoning_content="补全参数",
                     reasoning_signature="sig-actual",
+                    replay_origin=replay_origin,
                     tools_call_name=["test_tool"],
                     tools_call_args=[{"query": "actual"}],
                     tools_call_ids=["call_actual"],
                     anthropic_content_blocks=requery_blocks,
+                    anthropic_content_blocks_origin=replay_origin,
                     usage=TokenUsage(input_other=10, output=5),
                 )
             return LLMResponse(
@@ -2034,7 +2096,8 @@ async def test_skills_like_requery_preserves_original_visible_reply():
     assert tool_result.tool_call_id == "call_actual"
     anthropic = object.__new__(ProviderAnthropic)
     _, provider_messages = await anthropic._prepare_payload(
-        [assistant_message.model_dump(), tool_result.model_dump()]
+        [assistant_message.model_dump(), tool_result.model_dump()],
+        replay_origin=replay_origin,
     )
     payloads = {"messages": provider_messages}
     ProviderAnthropic._sanitize_assistant_messages(payloads)

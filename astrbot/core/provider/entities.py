@@ -20,6 +20,7 @@ from astrbot import logger
 from astrbot.core.agent.message import (
     AssistantMessageSegment,
     ContentPart,
+    ThinkPart,
     ToolCall,
     ToolCallMessageSegment,
     is_checkpoint_message,
@@ -394,9 +395,13 @@ class LLMResponse:
     """The reasoning content extracted from the LLM, if any."""
     reasoning_signature: str | None = None
     """The signature of the reasoning content, if any."""
+    replay_origin: str | None = None
+    """Opaque origin fingerprint scoping provider replay state."""
 
     anthropic_content_blocks: list[dict[str, Any]] | None = None
     """Exact Anthropic assistant blocks for a following tool-result request."""
+    anthropic_content_blocks_origin: str | None = None
+    """Provider origin that produced the exact Anthropic continuation blocks."""
 
     raw_completion: (
         ChatCompletion | GenerateContentResponse | AnthropicMessage | None
@@ -430,7 +435,9 @@ class LLMResponse:
         tools_call_extra_content: dict[str, dict[str, Any]] | None = None,
         reasoning_content: str | None = None,
         reasoning_signature: str | None = None,
+        replay_origin: str | None = None,
         anthropic_content_blocks: list[dict[str, Any]] | None = None,
+        anthropic_content_blocks_origin: str | None = None,
         raw_completion: ChatCompletion
         | GenerateContentResponse
         | AnthropicMessage
@@ -471,7 +478,9 @@ class LLMResponse:
         self.tools_call_extra_content = tools_call_extra_content
         self.reasoning_content = reasoning_content
         self.reasoning_signature = reasoning_signature
+        self.replay_origin = replay_origin
         self.anthropic_content_blocks = anthropic_content_blocks
+        self.anthropic_content_blocks_origin = anthropic_content_blocks_origin
         self.raw_completion = raw_completion
         self.is_chunk = is_chunk
         self.completion_status = completion_status
@@ -481,6 +490,16 @@ class LLMResponse:
             self.id = id
         if usage is not None:
             self.usage = usage
+
+    def to_think_part(self) -> ThinkPart | None:
+        """Convert reasoning output to a history content part."""
+        if not self.reasoning_content and not self.reasoning_signature:
+            return None
+        return ThinkPart(
+            think=self.reasoning_content or "",
+            encrypted=self.reasoning_signature,
+            replay_origin=self.replay_origin if self.reasoning_signature else None,
+        )
 
     @property
     def completion_text(self):

@@ -1,3 +1,31 @@
+self_upstream_absorption_20261227:
+  date: '2026-12-27'
+  class: feature
+  risk: high
+  status: reviewed_batch_committed_continuing
+  scope: >-
+    Adapt selected official AstrBot master behavior into the existing local
+    provider and agent runtime. Keep upstream unmerged and Prompt optimization
+    separate.
+  assumptions: >-
+    Preserve local runtime contracts while adopting provider replay behavior
+    where it improves tool continuation and provider isolation.
+  progress: >-
+    Adapted upstream a40a71592 provider replay-origin behavior for Anthropic
+    signed thinking and exact content blocks, Gemini thought signatures and
+    server-side tool parts, OpenAI-compatible Gemini signatures, and OpenAI
+    Responses reasoning items. Adapted runner fallback re-query model selection
+    to use the fallback provider's own model. Review found that custom
+    extra_body model overrides must take precedence when computing replay
+    origins; this was corrected and covered by provider-boundary tests.
+  validation: >-
+    The focused provider and tool-loop suites passed: 207 passed. Changed
+    Python files passed Ruff and compileall; git diff --check passed.
+  limitations: >-
+    Fetching upstream/master failed because the HTTPS connection was reset.
+    Continue comparison using the provided local official checkout if present;
+    the cached upstream/master ref may be stale.
+
 self_upstream_absorption_20261218:
   date: '2026-12-18'
   class: feature

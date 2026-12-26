@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Literal, TypeVar, cast
 
 from pydantic import (
     BaseModel,
+    Field,
     GetCoreSchemaHandler,
     PrivateAttr,
     ValidationError,
@@ -98,15 +99,17 @@ class ThinkPart(ContentPart):
     think: str
     encrypted: str | None = None
     """Encrypted thinking content, or signature."""
+    replay_origin: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    """Opaque origin fingerprint scoping encrypted replay state."""
 
     def merge_in_place(self, other: Any) -> bool:
         if not isinstance(other, ThinkPart):
             return False
-        if self.encrypted:
+        if self.encrypted or other.encrypted:
+            return False
+        if self.replay_origin != other.replay_origin:
             return False
         self.think += other.think
-        if other.encrypted:
-            self.encrypted = other.encrypted
         return True
 
 
@@ -240,6 +243,8 @@ class Message(BaseModel):
 
     anthropic_content_blocks: list[dict[str, Any]] | None = None
     """Exact Anthropic assistant blocks retained for the immediate tool continuation."""
+    anthropic_content_blocks_origin: str | None = None
+    """Provider origin that produced the exact Anthropic continuation blocks."""
 
     _no_save: bool = PrivateAttr(default=False)
     _prompt_transient: bool = PrivateAttr(default=False)
@@ -275,6 +280,8 @@ class Message(BaseModel):
             data.pop("tool_call_id", None)
         if self.anthropic_content_blocks is None:
             data.pop("anthropic_content_blocks", None)
+        if self.anthropic_content_blocks_origin is None:
+            data.pop("anthropic_content_blocks_origin", None)
         return data
 
 
@@ -380,6 +387,7 @@ def dump_messages_with_checkpoints(messages: list[Message]) -> list[dict]:
     for message in messages:
         message_data = message.model_dump()
         message_data.pop("anthropic_content_blocks", None)
+        message_data.pop("anthropic_content_blocks_origin", None)
         if isinstance(message.content, list):
             message_data["content"] = [
                 part.model_dump()

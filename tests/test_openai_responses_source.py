@@ -1,7 +1,9 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
+from openai.types.responses import Response
 from openai.types.responses.response_input_param import ResponseInputParam
 from pydantic import TypeAdapter
 
@@ -95,6 +97,143 @@ def test_assistant_text_before_tool_call_is_preserved():
             "arguments": "{}",
         },
     ]
+
+
+def test_responses_reasoning_replay_requires_matching_origin():
+    reasoning_item = {
+        "id": "rs_1",
+        "type": "reasoning",
+        "status": "completed",
+        "summary": [],
+        "encrypted_content": "opaque",
+    }
+    reasoning_state = json.dumps(
+        {
+            "type": ProviderOpenAIResponses._REASONING_STATE_TYPE,
+            "items": [reasoning_item],
+        }
+    )
+    messages = [
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "private reasoning",
+                    "encrypted": reasoning_state,
+                    "replay_origin": "v1:matching",
+                },
+                {"type": "text", "text": "Calling a tool."},
+            ],
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "function": {"name": "lookup", "arguments": "{}"},
+                }
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "think",
+                    "think": "foreign reasoning",
+                    "encrypted": reasoning_state,
+                    "replay_origin": "v1:foreign",
+                },
+                {"type": "text", "text": "A separate answer."},
+            ],
+        },
+    ]
+
+    _, response_input = ProviderOpenAIResponses._messages_to_response_input(
+        messages,
+        replay_origin="v1:matching",
+    )
+
+    assert response_input == [
+        reasoning_item,
+        {"role": "assistant", "content": [{"type": "input_text", "text": "Calling a tool."}]},
+        {
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "lookup",
+            "arguments": "{}",
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "input_text", "text": "A separate answer."}],
+        },
+    ]
+
+
+def test_responses_skips_assistant_messages_with_only_internal_thinking():
+    _, response_input = ProviderOpenAIResponses._messages_to_response_input(
+        [
+            {
+                "role": "assistant",
+                "content": [{"type": "think", "think": "internal reasoning"}],
+            }
+        ]
+    )
+
+    assert response_input == []
+
+
+def test_response_parser_keeps_reasoning_state_and_origin():
+    response = Response.model_validate(
+        {
+            "id": "resp_reasoning",
+            "object": "response",
+            "created_at": 1,
+            "status": "completed",
+            "model": "gpt-test",
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "status": "completed",
+                    "summary": [{"type": "summary_text", "text": "thinking"}],
+                    "encrypted_content": "opaque",
+                },
+                {
+                    "type": "message",
+                    "id": "msg_1",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": "Done",
+                            "annotations": [],
+                        }
+                    ],
+                },
+            ],
+            "usage": {
+                "input_tokens": 1,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens": 1,
+                "output_tokens_details": {"reasoning_tokens": 1},
+                "total_tokens": 2,
+            },
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+        }
+    )
+
+    parsed = ProviderOpenAIResponses._parse_response(
+        response,
+        None,
+        replay_origin="v1:responses",
+    )
+    think_part = parsed.to_think_part()
+
+    assert parsed.reasoning_content == "thinking"
+    assert think_part is not None
+    assert think_part.replay_origin == "v1:responses"
+    assert json.loads(think_part.encrypted)["items"][0]["encrypted_content"] == "opaque"
 
 
 def test_converted_history_is_accepted_by_openai_responses_schema():

@@ -422,16 +422,28 @@ async def test_prepare_conversation_materializes_https_context_image(monkeypatch
 @pytest.mark.asyncio
 async def test_prepare_conversation_skips_duplicate_empty_thought_part_when_tool_signature_exists():
     provider = object.__new__(ProviderGoogleGenAI)
-    provider.provider_config = {}
+    provider.provider_config = {
+        "id": "gemini-main",
+        "type": "googlegenai_chat_completion",
+    }
+    provider.model_name = "gemini-test"
+    replay_origin = provider.get_replay_origin(model="gemini-test")
     thought_signature = base64.b64encode(b"signature").decode("utf-8")
 
     conversation = await provider._prepare_conversation(
         {
+            "model": "gemini-test",
             "messages": [
                 {"role": "user", "content": "Hi"},
                 {
                     "role": "assistant",
-                    "content": [{"type": "think", "encrypted": thought_signature}],
+                    "content": [
+                        {
+                            "type": "think",
+                            "encrypted": thought_signature,
+                            "replay_origin": replay_origin,
+                        }
+                    ],
                     "tool_calls": [
                         {
                             "function": {
@@ -439,7 +451,10 @@ async def test_prepare_conversation_skips_duplicate_empty_thought_part_when_tool
                                 "arguments": '{"city":"Shanghai"}',
                             },
                             "extra_content": {
-                                "google": {"thought_signature": thought_signature}
+                                "google": {
+                                    "thought_signature": thought_signature,
+                                    "replay_origin": replay_origin,
+                                }
                             },
                         }
                     ],
@@ -454,6 +469,193 @@ async def test_prepare_conversation_skips_duplicate_empty_thought_part_when_tool
     assert len(parts) == 1
     assert parts[0].function_call is not None
     assert parts[0].function_call.name == "weather"
+
+
+@pytest.mark.asyncio
+async def test_prepare_conversation_drops_foreign_thought_signature():
+    provider = object.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "id": "gemini-main",
+        "type": "googlegenai_chat_completion",
+    }
+    provider.model_name = "gemini-test"
+    expected_origin = provider.get_replay_origin(model="gemini-test")
+    foreign_origin = provider.get_replay_origin(model="gemini-other")
+    thought_signature = base64.b64encode(b"foreign-signature").decode("utf-8")
+
+    conversation = await provider._prepare_conversation(
+        {
+            "model": "gemini-test",
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "foreign thought",
+                            "encrypted": thought_signature,
+                            "replay_origin": foreign_origin,
+                        },
+                        {"type": "text", "text": "reply"},
+                    ],
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "function": {
+                                "name": "weather",
+                                "arguments": "{}",
+                            },
+                            "extra_content": {
+                                "google": {
+                                    "thought_signature": thought_signature,
+                                    "replay_origin": foreign_origin,
+                                }
+                            },
+                        }
+                    ],
+                },
+            ],
+        }
+    )
+
+    parts = conversation[1].parts
+    assert parts is not None
+    assert parts[0].thought_signature is None
+    assert parts[0].text == "reply"
+    assert parts[1].thought_signature is None
+    assert expected_origin != foreign_origin
+
+
+@pytest.mark.asyncio
+async def test_prepare_conversation_ignores_malformed_matching_signature():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "id": "gemini-main",
+        "type": "googlegenai_chat_completion",
+    }
+    provider.model_name = "gemini-test"
+    origin = provider.get_replay_origin(model="gemini-test")
+
+    conversation = await provider._prepare_conversation(
+        {
+            "model": "gemini-test",
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "old reasoning",
+                            "encrypted": "not-base64!",
+                            "replay_origin": origin,
+                        }
+                    ],
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "function": {
+                                "name": "weather",
+                                "arguments": "{}",
+                            },
+                            "extra_content": {
+                                "google": {
+                                    "thought_signature": "not-base64!",
+                                    "replay_origin": origin,
+                                }
+                            },
+                        }
+                    ],
+                },
+            ],
+        }
+    )
+
+    parts = conversation[1].parts
+    assert parts is not None
+    assert len(parts) == 2
+    assert all(part.thought_signature is None for part in parts)
+
+
+@pytest.mark.asyncio
+async def test_gemini_replays_only_same_origin_server_tool_parts():
+    provider = ProviderGoogleGenAI.__new__(ProviderGoogleGenAI)
+    provider.provider_config = {
+        "id": "gemini-main",
+        "type": "googlegenai_chat_completion",
+    }
+    provider.model_name = "gemini-test"
+    origin = provider.get_replay_origin(model="gemini-test")
+    foreign_origin = provider.get_replay_origin(model="gemini-other")
+    response = types.Candidate(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    executable_code=types.ExecutableCode(
+                        language=types.Language.PYTHON,
+                        code="print(1)",
+                    )
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_1",
+                        name="weather",
+                        args={},
+                    )
+                ),
+            ],
+        ),
+        finish_reason=types.FinishReason.STOP,
+    )
+    llm_response = LLMResponse(role="assistant")
+
+    provider._process_content_parts(
+        response,
+        llm_response,
+        replay_origin=origin,
+    )
+    google_extra = llm_response.tools_call_extra_content["call_1"]["google"]
+    assert google_extra["replay_origin"] == origin
+    assert google_extra["server_parts"][0]["executable_code"]["code"] == "print(1)"
+
+    conversation = await provider._prepare_conversation(
+        {
+            "model": "gemini-test",
+            "messages": [
+                {"role": "user", "content": "Hi"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "function": {"name": "weather", "arguments": "{}"},
+                            "extra_content": {"google": google_extra},
+                        },
+                        {
+                            "id": "call_2",
+                            "function": {"name": "lookup", "arguments": "{}"},
+                            "extra_content": {
+                                "google": {
+                                    **google_extra,
+                                    "replay_origin": foreign_origin,
+                                }
+                            },
+                        },
+                    ],
+                },
+            ],
+        }
+    )
+
+    parts = conversation[1].parts
+    assert parts is not None
+    assert parts[0].executable_code is not None
+    assert parts[1].function_call.name == "weather"
+    assert parts[2].function_call.name == "lookup"
+    assert parts[2].executable_code is None
 
 
 @pytest.mark.asyncio

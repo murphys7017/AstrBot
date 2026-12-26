@@ -29,7 +29,7 @@ from tenacity import (
 )
 
 from astrbot import logger
-from astrbot.core.agent.message import ImageURLPart, TextPart, ThinkPart
+from astrbot.core.agent.message import ImageURLPart, TextPart
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.agent.tool_image_cache import tool_image_cache
 from astrbot.core.deadline import (
@@ -205,13 +205,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     async def _complete_with_assistant_response(self, llm_resp: LLMResponse) -> None:
         """Finalize the current step as a plain assistant response with no tool calls."""
         parts = []
-        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-            parts.append(
-                ThinkPart(
-                    think=llm_resp.reasoning_content or "",
-                    encrypted=llm_resp.reasoning_signature,
-                )
-            )
+        if think_part := llm_resp.to_think_part():
+            parts.append(think_part)
         history_text = self._assistant_history_text(llm_resp)
         if history_text:
             parts.append(TextPart(text=history_text))
@@ -325,6 +320,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.context_manager = ContextManager(self.context_config)
 
         self.provider = provider
+        self._primary_provider = provider
         self.fallback_providers: list[Provider] = []
         seen_provider_ids: set[str] = {str(provider.provider_config.get("id", ""))}
         for fallback_provider in fallback_providers or []:
@@ -1342,6 +1338,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                         completion_text=self.USER_INTERRUPTION_MESSAGE,
                         reasoning_content=llm_response.reasoning_content,
                         reasoning_signature=llm_response.reasoning_signature,
+                        replay_origin=llm_response.replay_origin,
                     )
                     break
                 continue
@@ -1499,6 +1496,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     )
                     llm_resp.reasoning_content = requery_resp.reasoning_content
                     llm_resp.reasoning_signature = requery_resp.reasoning_signature
+                    llm_resp.replay_origin = requery_resp.replay_origin
                     # Anthropic-compatible models may require the exact assistant
                     # blocks from the response whose tool call is being executed.
                     # The visible preamble remains from the first (light-schema)
@@ -1506,6 +1504,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     # parameter re-query.
                     llm_resp.anthropic_content_blocks = (
                         requery_resp.anthropic_content_blocks
+                    )
+                    llm_resp.anthropic_content_blocks_origin = (
+                        requery_resp.anthropic_content_blocks_origin
                     )
 
             tool_call_result_blocks = []
@@ -1574,13 +1575,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
             # 将结果添加到上下文中
             parts = []
-            if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-                parts.append(
-                    ThinkPart(
-                        think=llm_resp.reasoning_content or "",
-                        encrypted=llm_resp.reasoning_signature,
-                    )
-                )
+            if think_part := llm_resp.to_think_part():
+                parts.append(think_part)
             if llm_resp.completion_text:
                 parts.append(TextPart(text=llm_resp.completion_text))
             if len(parts) == 0:
@@ -1590,6 +1586,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     tool_calls=llm_resp.to_openai_to_calls_model(),
                     content=parts,
                     anthropic_content_blocks=llm_resp.anthropic_content_blocks,
+                    anthropic_content_blocks_origin=(
+                        llm_resp.anthropic_content_blocks_origin
+                    ),
                 ),
                 tool_calls_result=tool_call_result_blocks,
             )
@@ -2149,12 +2148,15 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 self._tool_schema_param_set, tool_names
             )
             if param_subset.tools and tool_names:
+                requery_model = (
+                    self.req.model if self.provider is self._primary_provider else None
+                )
                 await self._refresh_prompt_before_provider()
                 contexts = self._build_tool_requery_context(tool_names)
                 requery_resp = await self._call_provider_text_chat(
                     contexts=self._sanitize_contexts_for_provider(contexts),
                     func_tool=param_subset,
-                    model=self.req.model,
+                    model=requery_model,
                     session_id=self.req.session_id,
                     conversation_id=(
                         self.req.conversation.cid if self.req.conversation else None
@@ -2187,7 +2189,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     repair_resp = await self._call_provider_text_chat(
                         contexts=self._sanitize_contexts_for_provider(repair_contexts),
                         func_tool=param_subset,
-                        model=self.req.model,
+                        model=requery_model,
                         session_id=self.req.session_id,
                         conversation_id=(
                             self.req.conversation.cid if self.req.conversation else None
@@ -2238,13 +2240,8 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self.stats.end_time = time.time()
 
         parts = []
-        if llm_resp.reasoning_content or llm_resp.reasoning_signature:
-            parts.append(
-                ThinkPart(
-                    think=llm_resp.reasoning_content or "",
-                    encrypted=llm_resp.reasoning_signature,
-                )
-            )
+        if think_part := llm_resp.to_think_part():
+            parts.append(think_part)
         history_text = self._assistant_history_text(llm_resp)
         if history_text:
             parts.append(TextPart(text=history_text))

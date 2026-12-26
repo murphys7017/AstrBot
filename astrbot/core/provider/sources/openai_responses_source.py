@@ -1,5 +1,6 @@
 import copy
 import inspect
+import json
 import random
 from collections.abc import AsyncGenerator
 from typing import Any, Literal
@@ -35,6 +36,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     """OpenAI Responses API adapter kept separate from Chat Completions."""
 
     _MAX_RECOVERY_ATTEMPTS = 3
+    _REASONING_STATE_TYPE = "openai_responses_reasoning"
+
     def __init__(self, provider_config, provider_settings) -> None:
         provider_config = dict(provider_config)
         if not provider_config.get("custom_headers") and isinstance(
@@ -110,7 +113,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
 
     @classmethod
     def _messages_to_response_input(
-        cls, messages: list[dict]
+        cls,
+        messages: list[dict],
+        *,
+        replay_origin: str | None = None,
     ) -> tuple[str, list[dict]]:
         instructions: list[str] = []
         response_input: list[dict] = []
@@ -119,17 +125,48 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
             role = message.get("role")
             content = message.get("content")
+            reasoning_items: list[dict] = []
+            if (
+                role == "assistant"
+                and replay_origin
+                and isinstance(content, list)
+            ):
+                for part in content:
+                    if (
+                        not isinstance(part, dict)
+                        or part.get("type") != "think"
+                        or part.get("replay_origin") != replay_origin
+                        or not isinstance(part.get("encrypted"), str)
+                    ):
+                        continue
+                    try:
+                        state = json.loads(part["encrypted"])
+                    except json.JSONDecodeError:
+                        continue
+                    if (
+                        isinstance(state, dict)
+                        and state.get("type") == cls._REASONING_STATE_TYPE
+                        and isinstance(state.get("items"), list)
+                    ):
+                        reasoning_items.extend(
+                            item
+                            for item in state["items"]
+                            if isinstance(item, dict)
+                            and item.get("type") == "reasoning"
+                        )
             if role in {"system", "developer"}:
                 text = cls._content_text(content).strip()
                 if text:
                     instructions.append(text)
                 continue
             if role == "assistant" and message.get("tool_calls"):
-                if content not in (None, "", []):
+                response_input.extend(reasoning_items)
+                response_content = cls._response_content_parts(content, role)
+                if response_content not in (None, "", []):
                     response_input.append(
                         {
                             "role": "assistant",
-                            "content": cls._response_content_parts(content, role),
+                            "content": response_content,
                         }
                     )
                 for tool_call in message["tool_calls"]:
@@ -156,7 +193,11 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 continue
             if role not in {"user", "assistant"}:
                 continue
-            item = {"role": role, "content": cls._response_content_parts(content, role)}
+            response_input.extend(reasoning_items)
+            response_content = cls._response_content_parts(content, role)
+            if role == "assistant" and response_content in (None, "", []):
+                continue
+            item = {"role": role, "content": response_content}
             response_input.append(item)
         return "\n\n".join(instructions), response_input
 
@@ -195,9 +236,22 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             tool_calls_result,
             model=model,
             extra_user_content_parts=extra_user_content_parts,
+            **(
+                {"extra_body": kwargs["extra_body"]}
+                if isinstance(kwargs.get("extra_body"), dict)
+                else {}
+            ),
         )
-        instructions, response_input = self._messages_to_response_input(context_query)
-        payload = {"model": payloads["model"], "input": response_input}
+        effective_model = model or self.get_model()
+        replay_origin = self.get_replay_origin(
+            model=effective_model,
+            extra_body=kwargs.get("extra_body"),
+        )
+        instructions, response_input = self._messages_to_response_input(
+            context_query,
+            replay_origin=replay_origin,
+        )
+        payload = {"model": effective_model, "input": response_input}
         if instructions:
             payload["instructions"] = instructions
         payload.update(kwargs)
@@ -237,10 +291,12 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         *,
         preserve_whitespace: bool = False,
         allow_empty_output: bool = False,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         llm_response = LLMResponse("assistant")
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
+        serialized_reasoning_items: list[dict] = []
         tool_args: list[dict] = []
         tool_names: list[str] = []
         tool_ids: list[str] = []
@@ -253,6 +309,17 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                     elif getattr(content, "type", None) == "refusal":
                         text_parts.append(getattr(content, "refusal", ""))
             elif item_type == "reasoning":
+                if hasattr(item, "model_dump"):
+                    serialized_item = item.model_dump(
+                        mode="json",
+                        exclude_none=True,
+                    )
+                elif isinstance(item, dict):
+                    serialized_item = copy.deepcopy(item)
+                else:
+                    serialized_item = {}
+                if serialized_item:
+                    serialized_reasoning_items.append(serialized_item)
                 for summary in getattr(item, "summary", []) or []:
                     if getattr(summary, "type", None) == "summary_text":
                         reasoning_parts.append(getattr(summary, "text", ""))
@@ -269,6 +336,15 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             )
         if reasoning_parts:
             llm_response.reasoning_content = "\n".join(reasoning_parts)
+        if serialized_reasoning_items:
+            llm_response.reasoning_signature = json.dumps(
+                {
+                    "type": cls._REASONING_STATE_TYPE,
+                    "items": serialized_reasoning_items,
+                },
+                ensure_ascii=False,
+            )
+            llm_response.replay_origin = replay_origin
         if tool_args:
             llm_response.role = "tool"
             llm_response.tools_call_args = tool_args
@@ -370,13 +446,21 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         conversation_id: str | None = None,
     ) -> LLMResponse:
         request = self._request_options(payload, tools, tool_choice)
+        replay_origin = self.get_replay_origin(
+            model=request.get("model"),
+            extra_body=request.get("extra_body"),
+        )
         response = await self.client.responses.create(
             **request,
             extra_headers=build_conversation_headers(conversation_id),
         )
         if not isinstance(response, Response):
             raise TypeError(f"Responses API 返回类型错误: {type(response)}: {response}")
-        return self._parse_response(response, tools)
+        return self._parse_response(
+            response,
+            tools,
+            replay_origin=replay_origin,
+        )
 
     async def _query_stream(
         self,
@@ -388,6 +472,10 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
     ) -> AsyncGenerator[LLMResponse, None]:
         request = self._request_options(payload, tools, tool_choice)
         request["stream"] = True
+        replay_origin = self.get_replay_origin(
+            model=request.get("model"),
+            extra_body=request.get("extra_body"),
+        )
         stream = await self.client.responses.create(
             **request,
             extra_headers=build_conversation_headers(conversation_id),
@@ -467,6 +555,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 tools,
                 preserve_whitespace=True,
                 allow_empty_output=bool(streamed_text.strip()) and not has_final_text,
+                replay_origin=replay_origin,
             )
             if streamed_text.strip() and not has_final_text:
                 parsed.result_chain = MessageChain().message(streamed_text)

@@ -534,6 +534,16 @@ class ProviderOpenAIOfficial(Provider):
 
         self.reasoning_key = "reasoning_content"
 
+    def _get_replay_endpoint(self) -> str:
+        client = getattr(self, "client", None)
+        base_url = getattr(client, "base_url", None) if client is not None else None
+        if base_url:
+            return str(base_url)
+        return str(
+            (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://api.openai.com/v1"
+        )
+
     def _ollama_disable_thinking_enabled(self) -> bool:
         value = self.provider_config.get("ollama_disable_thinking", False)
         if isinstance(value, str):
@@ -717,6 +727,10 @@ class ProviderOpenAIOfficial(Provider):
                 extra_body.pop(key)
         self._apply_provider_specific_request_overrides(payloads, extra_body)
         self._drop_provider_only_request_keys(extra_body)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
 
         model = payloads.get("model", "").lower()
 
@@ -747,7 +761,11 @@ class ProviderOpenAIOfficial(Provider):
             len(getattr(completion, "choices", None) or []),
         )
 
-        llm_response = await self._parse_openai_completion(completion, tools)
+        llm_response = await self._parse_openai_completion(
+            completion,
+            tools,
+            replay_origin=replay_origin,
+        )
         if diagnostic_request_id:
             llm_response._prompt_cache_diagnostic_request_id = diagnostic_request_id
         self._log_prompt_cache_usage(
@@ -856,6 +874,10 @@ class ProviderOpenAIOfficial(Provider):
                 extra_body.pop(key)
         self._apply_provider_specific_request_overrides(payloads, extra_body)
         self._drop_provider_only_request_keys(extra_body)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
         self._sanitize_assistant_messages(payloads)
         diagnostic_request_id = log_prompt_request_shape(
             self,
@@ -957,6 +979,7 @@ class ProviderOpenAIOfficial(Provider):
                 tools,
                 preserve_whitespace=True,
                 allow_empty_output=bool(streamed_text.strip()) and not has_final_text,
+                replay_origin=replay_origin,
             )
             self._log_prompt_cache_usage(
                 final_completion,
@@ -1122,6 +1145,7 @@ class ProviderOpenAIOfficial(Provider):
         *,
         preserve_whitespace: bool = False,
         allow_empty_output: bool = False,
+        replay_origin: str | None = None,
     ) -> LLMResponse:
         """Parse OpenAI ChatCompletion into LLMResponse"""
         llm_response = LLMResponse("assistant")
@@ -1226,6 +1250,18 @@ class ProviderOpenAIOfficial(Provider):
                     # gemini-2.5 / gemini-3 series extra_content handling
                     extra_content = getattr(tool_call, "extra_content", None)
                     if extra_content is not None:
+                        if isinstance(extra_content, dict) and isinstance(
+                            extra_content.get("google"), dict
+                        ):
+                            google_extra = dict(extra_content["google"])
+                            if google_extra.get("thought_signature"):
+                                google_extra["replay_origin"] = replay_origin or (
+                                    self.get_replay_origin()
+                                )
+                                extra_content = {
+                                    **extra_content,
+                                    "google": google_extra,
+                                }
                         tool_call_extra_content_dict[tool_call.id] = extra_content
 
             llm_response.role = "tool"
@@ -1348,6 +1384,7 @@ class ProviderOpenAIOfficial(Provider):
         """Finally convert the payload. Such as think part conversion, tool inject."""
         model = payloads.get("model", "").lower()
         is_gemini = "gemini" in model
+        replay_origin = self.get_replay_origin(model=payloads.get("model"))
         deepseek_v4_markers = ("deepseek-reasoner", "deepseek-v4")
         is_deepseek_v4_reasoning = (
             any(marker in model for marker in deepseek_v4_markers)
@@ -1363,6 +1400,42 @@ class ProviderOpenAIOfficial(Provider):
         is_mimo_reasoning = model in mimo_reasoning_models
 
         for message in payloads.get("messages", []):
+            if message.get("role") == "assistant" and isinstance(
+                message.get("tool_calls"), list
+            ):
+                for tool_call in message["tool_calls"]:
+                    if not isinstance(tool_call, dict):
+                        continue
+                    extra_content = tool_call.get("extra_content")
+                    google_extra = (
+                        extra_content.get("google")
+                        if isinstance(extra_content, dict)
+                        else None
+                    )
+                    if not isinstance(google_extra, dict):
+                        continue
+                    scoped_google = (
+                        {
+                            key: value
+                            for key, value in google_extra.items()
+                            if key not in {"replay_origin", "server_parts"}
+                        }
+                        if is_gemini
+                        and google_extra.get("replay_origin") == replay_origin
+                        else {}
+                    )
+                    extra_content = {
+                        key: value
+                        for key, value in extra_content.items()
+                        if key != "google"
+                    }
+                    if scoped_google:
+                        extra_content["google"] = scoped_google
+                    if extra_content:
+                        tool_call["extra_content"] = extra_content
+                    else:
+                        tool_call.pop("extra_content", None)
+
             if message.get("role") == "assistant" and isinstance(
                 message.get("content"), list
             ):

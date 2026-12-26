@@ -360,3 +360,131 @@ async def test_anthropic_requests_merge_custom_server_tools(monkeypatch, streami
     assert request_body["tools"][0] == custom_tools[1]
     assert request_body["custom_flag"] is True
     assert provider.provider_config["custom_extra_body"]["tools"] == custom_tools
+
+
+@pytest.mark.asyncio
+async def test_anthropic_replay_state_is_scoped_to_provider_origin():
+    provider = ProviderAnthropic.__new__(ProviderAnthropic)
+    provider.provider_config = {
+        "id": "anthropic-main",
+        "type": "anthropic_chat_completion",
+    }
+    provider.base_url = "https://api.anthropic.com"
+    provider.model_name = "claude-test"
+    origin = provider.get_replay_origin(model="claude-test")
+    foreign_origin = provider.get_replay_origin(model="claude-other")
+    raw_blocks = [
+        {
+            "type": "thinking",
+            "thinking": "provider-native state",
+            "signature": "sig-raw",
+        },
+        {"type": "text", "text": "raw reply"},
+    ]
+
+    _, messages = await provider._prepare_payload(
+        [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "think",
+                        "think": "matching thought",
+                        "encrypted": "sig-match",
+                        "replay_origin": origin,
+                    },
+                    {"type": "text", "text": "matching reply"},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "think",
+                        "think": "foreign thought",
+                        "encrypted": "sig-foreign",
+                        "replay_origin": foreign_origin,
+                    },
+                    {"type": "text", "text": "foreign reply"},
+                ],
+            },
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "raw reply"}],
+                "anthropic_content_blocks": raw_blocks,
+                "anthropic_content_blocks_origin": origin,
+            },
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "reconstructed reply"}],
+                "anthropic_content_blocks": raw_blocks,
+                "anthropic_content_blocks_origin": foreign_origin,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "function": {"name": "lookup", "arguments": "{}"},
+                    }
+                ],
+            },
+        ],
+        replay_origin=origin,
+    )
+
+    assert messages[0]["content"][0] == {
+        "type": "thinking",
+        "thinking": "matching thought",
+        "signature": "sig-match",
+    }
+    assert messages[1]["content"] == [
+        {"type": "text", "text": "foreign reply"}
+    ]
+    assert messages[2]["content"] == raw_blocks
+    assert messages[3]["content"] == [
+        {"type": "text", "text": "reconstructed reply"},
+        {
+            "type": "tool_use",
+            "name": "lookup",
+            "input": {},
+            "id": "call_1",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_anthropic_replay_origin_uses_custom_extra_body_model():
+    provider = ProviderAnthropic.__new__(ProviderAnthropic)
+    provider.provider_config = {
+        "id": "anthropic-main",
+        "type": "anthropic_chat_completion",
+        "custom_extra_body": {"model": "wire-model"},
+    }
+    provider.base_url = "https://api.anthropic.com"
+    provider.model_name = "configured-model"
+    wire_origin = provider.get_replay_origin(model="wire-model")
+
+    _, messages = await provider._prepare_payload(
+        [
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "think",
+                        "think": "provider-native state",
+                        "encrypted": "wire-signature",
+                        "replay_origin": wire_origin,
+                    },
+                    {"type": "text", "text": "reply"},
+                ],
+            }
+        ],
+        replay_origin=provider.get_replay_origin(model="configured-model"),
+    )
+
+    assert messages[0]["content"] == [
+        {
+            "type": "thinking",
+            "thinking": "provider-native state",
+            "signature": "wire-signature",
+        },
+        {"type": "text", "text": "reply"},
+    ]

@@ -13,6 +13,7 @@ import astrbot.core.provider.sources.openai_source as openai_source_module
 from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.exceptions import EmptyModelOutputError
 from astrbot.core.provider.entities import LLMResponse
+from astrbot.core.provider.provider import normalize_replay_endpoint
 from astrbot.core.provider.sources.deepseek_source import ProviderDeepSeek
 from astrbot.core.provider.sources.groq_source import ProviderGroq
 from astrbot.core.provider.sources.ollama_source import ProviderOllamaNative
@@ -882,7 +883,7 @@ async def test_openai_query_forwards_native_json_response_format(monkeypatch):
     )
     expected = LLMResponse(role="assistant", completion_text="{}")
 
-    async def parse_completion(_completion, _tools):
+    async def parse_completion(_completion, _tools, **_kwargs):
         return expected
 
     monkeypatch.setattr(provider, "_parse_openai_completion", parse_completion)
@@ -898,6 +899,107 @@ async def test_openai_query_forwards_native_json_response_format(monkeypatch):
 
     assert response is expected
     assert captured["response_format"] == {"type": "json_object"}
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_gemini_replay_state_is_origin_scoped():
+    provider = _make_provider({"model": "gemini-3.5-flash"})
+    try:
+        origin = provider.get_replay_origin(model="gemini-3.5-flash")
+        foreign_origin = provider.get_replay_origin(model="gemini-2.5-flash")
+        payload = {
+            "model": "gemini-3.5-flash",
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "think",
+                            "think": "thinking",
+                            "encrypted": "signature",
+                            "replay_origin": origin,
+                        }
+                    ],
+                    "tool_calls": [
+                        {
+                            "id": "call_match",
+                            "extra_content": {
+                                "google": {
+                                    "thought_signature": "signature",
+                                    "replay_origin": origin,
+                                    "server_parts": [{"type": "opaque"}],
+                                },
+                                "vendor": {"keep": True},
+                            },
+                        },
+                        {
+                            "id": "call_foreign",
+                            "extra_content": {
+                                "google": {
+                                    "thought_signature": "foreign",
+                                    "replay_origin": foreign_origin,
+                                }
+                            },
+                        },
+                    ],
+                }
+            ],
+        }
+
+        provider._finally_convert_payload(payload)
+
+        message = payload["messages"][0]
+        assert message["reasoning_content"] == "thinking"
+        assert message["content"] is None
+        assert message["tool_calls"][0]["extra_content"] == {
+            "google": {"thought_signature": "signature"},
+            "vendor": {"keep": True},
+        }
+        assert "extra_content" not in message["tool_calls"][1]
+    finally:
+        await provider.terminate()
+
+
+def test_replay_origin_model_prefers_wire_model_override():
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    provider.provider_config = {
+        "custom_extra_body": {"model": "configured-model"},
+    }
+    provider.model_name = "default-model"
+
+    assert provider._resolve_replay_model("request-model") == "configured-model"
+    assert (
+        provider._resolve_replay_model(
+            "request-model",
+            extra_body={"model": "wire-model"},
+        )
+        == "wire-model"
+    )
+
+
+def test_replay_endpoint_normalization_removes_secrets_and_default_port():
+    assert (
+        normalize_replay_endpoint(
+            "HTTPS://user:secret@API.EXAMPLE.COM:443/v1/?token=secret#fragment"
+        )
+        == "https://api.example.com/v1"
+    )
+
+
+def test_provider_message_conversion_drops_anthropic_only_origin():
+    provider = ProviderOpenAIOfficial.__new__(ProviderOpenAIOfficial)
+    converted = provider._ensure_message_to_dicts(
+        [
+            {
+                "role": "assistant",
+                "content": "reply",
+                "anthropic_content_blocks": [{"type": "text", "text": "reply"}],
+                "anthropic_content_blocks_origin": "v1:anthropic",
+            }
+        ]
+    )
+
+    assert converted == [{"role": "assistant", "content": "reply"}]
 
 
 def test_json_output_test_native_mode_is_limited_to_chat_completions_adapter():

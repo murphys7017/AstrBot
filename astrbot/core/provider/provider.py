@@ -1,8 +1,11 @@
 import abc
 import asyncio
+import hashlib
+import json
 import os
-from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Literal, TypeAlias, Union
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from typing import Any, Literal, TypeAlias, Union
+from urllib.parse import urlsplit, urlunsplit
 
 import aiofiles
 
@@ -28,6 +31,46 @@ Providers: TypeAlias = Union[
 ]
 
 
+def normalize_replay_endpoint(endpoint: str | None) -> str:
+    """Normalize an API endpoint without retaining credentials or query data."""
+    raw = (endpoint or "").strip()
+    if not raw:
+        return ""
+    parsed = urlsplit(raw)
+    if not parsed.scheme or not parsed.hostname:
+        return raw.rstrip("/")
+    scheme = parsed.scheme.lower()
+    hostname = parsed.hostname.lower()
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
+    port = parsed.port
+    default_port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    netloc = (
+        f"{hostname}:{port}" if port is not None and port != default_port else hostname
+    )
+    return urlunsplit((scheme, netloc, parsed.path.rstrip("/"), "", ""))
+
+
+def build_replay_origin(
+    adapter_type: str,
+    provider_id: str,
+    endpoint: str | None,
+    model: str,
+) -> str:
+    """Build an opaque, versioned scope for provider replay metadata."""
+    payload = json.dumps(
+        [
+            adapter_type,
+            provider_id,
+            normalize_replay_endpoint(endpoint),
+            model,
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return f"v1:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:32]}"
+
+
 class AbstractProvider(abc.ABC):
     """Provider Abstract Class"""
 
@@ -46,6 +89,46 @@ class AbstractProvider(abc.ABC):
     def get_model(self) -> str:
         """Get the current model name"""
         return self.model_name
+
+    def _get_replay_endpoint(self) -> str:
+        """Return the effective endpoint used to scope replay metadata."""
+        config = getattr(self, "provider_config", None) or {}
+        return str(config.get("api_base") or "")
+
+    def _resolve_replay_model(
+        self,
+        model: str | None = None,
+        extra_body: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Resolve the model that will be sent on the wire."""
+        candidates: list[Any] = []
+        if isinstance(extra_body, Mapping):
+            candidates.append(extra_body.get("model"))
+        config = getattr(self, "provider_config", None) or {}
+        configured_extra = config.get("custom_extra_body")
+        if isinstance(configured_extra, Mapping):
+            candidates.append(configured_extra.get("model"))
+        candidates.append(model)
+        candidates.append(getattr(self, "model_name", ""))
+        for candidate in candidates:
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return ""
+
+    def get_replay_origin(
+        self,
+        *,
+        model: str | None = None,
+        extra_body: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Compute the provider/model scope for opaque replay metadata."""
+        config = getattr(self, "provider_config", None) or {}
+        return build_replay_origin(
+            adapter_type=str(config.get("type") or type(self).__name__),
+            provider_id=str(config.get("id") or ""),
+            endpoint=self._get_replay_endpoint(),
+            model=self._resolve_replay_model(model, extra_body),
+        )
 
     def meta(self) -> ProviderMeta:
         """Get the provider metadata"""
@@ -296,10 +379,12 @@ class Provider(AbstractProvider):
                 # This is an Anthropic continuation detail, not part of the
                 # provider-neutral conversation schema.
                 message_data.pop("anthropic_content_blocks", None)
+                message_data.pop("anthropic_content_blocks_origin", None)
                 dicts.append(message_data)
             else:
                 message_data = dict(message)
                 message_data.pop("anthropic_content_blocks", None)
+                message_data.pop("anthropic_content_blocks_origin", None)
                 dicts.append(message_data)
 
         return dicts

@@ -157,6 +157,15 @@ class ProviderAnthropic(Provider):
 
         self.set_model(provider_config.get("model", "unknown"))
 
+    def _get_replay_endpoint(self) -> str:
+        base_url = getattr(self, "base_url", None)
+        if isinstance(base_url, str) and base_url.strip():
+            return base_url.strip()
+        return str(
+            (getattr(self, "provider_config", None) or {}).get("api_base")
+            or "https://api.anthropic.com"
+        )
+
     def _init_api_key(self, provider_config: dict) -> None:
         self.chosen_api_key: str = ""
         self.api_keys: list = super().get_keys()
@@ -234,7 +243,12 @@ class ProviderAnthropic(Provider):
                 "type": "enabled",
             }
 
-    async def _prepare_payload(self, messages: list[dict]):
+    async def _prepare_payload(
+        self,
+        messages: list[dict],
+        *,
+        replay_origin: str | None = None,
+    ):
         """准备 Anthropic API 的请求 payload
 
         Args:
@@ -244,6 +258,7 @@ class ProviderAnthropic(Provider):
             new_messages: 处理后的消息列表，去除系统提示
 
         """
+        expected_origin = replay_origin or self.get_replay_origin()
         system_blocks = []
         new_messages = []
         for message in messages:
@@ -255,7 +270,11 @@ class ProviderAnthropic(Provider):
                     system_blocks.append({"type": "text", "text": str(content)})
             elif message["role"] == "assistant":
                 original_blocks = message.get("anthropic_content_blocks")
-                if isinstance(original_blocks, list):
+                if (
+                    isinstance(original_blocks, list)
+                    and message.get("anthropic_content_blocks_origin")
+                    == expected_origin
+                ):
                     # MiniMax M3 requires every thinking/text/tool_use block
                     # from its previous assistant response to be round-tripped
                     # unchanged when submitting tool results.
@@ -276,12 +295,13 @@ class ProviderAnthropic(Provider):
                     for part in message["content"]:
                         if part.get("type") == "think":
                             # only pick the last think part for now
-                            reasoning_content = part.get("think")
-                            thinking_signature = part.get("encrypted")
+                            if part.get("replay_origin") == expected_origin:
+                                reasoning_content = part.get("think")
+                                thinking_signature = part.get("encrypted")
                         else:
                             blocks.append(part)
 
-                if reasoning_content and thinking_signature:
+                if reasoning_content is not None and thinking_signature:
                     blocks.insert(
                         0,
                         {
@@ -766,6 +786,10 @@ class ProviderAnthropic(Provider):
                 )
 
         extra_body = self._prepare_custom_extra_body(payloads)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
 
         if "max_tokens" not in payloads:
             payloads["max_tokens"] = 65536
@@ -817,6 +841,7 @@ class ProviderAnthropic(Provider):
                 content_block.model_dump(mode="json")
                 for content_block in completion.content
             ],
+            anthropic_content_blocks_origin=replay_origin,
             completion_status=self._completion_status(completion.stop_reason),
             finish_reason=completion.stop_reason,
         )
@@ -830,6 +855,9 @@ class ProviderAnthropic(Provider):
                 reasoning_content = str(content_block.thinking).strip()
                 llm_response.reasoning_content = reasoning_content
                 llm_response.reasoning_signature = content_block.signature
+                llm_response.replay_origin = (
+                    replay_origin if content_block.signature else None
+                )
 
             if content_block.type == "tool_use":
                 llm_response.tools_call_args.append(content_block.input)
@@ -894,6 +922,10 @@ class ProviderAnthropic(Provider):
         usage = TokenUsage()
         raw_usage = None
         extra_body = self._prepare_custom_extra_body(payloads)
+        replay_origin = self.get_replay_origin(
+            model=payloads.get("model"),
+            extra_body=extra_body,
+        )
         reasoning_content = ""
         reasoning_signature = ""
         stop_reason = None
@@ -977,6 +1009,9 @@ class ProviderAnthropic(Provider):
                                 usage=usage,
                                 id=id,
                                 reasoning_signature=reasoning_signature or None,
+                                replay_origin=(
+                                    replay_origin if reasoning_signature else None
+                                ),
                             )
                             reasoning_content += reasoning
                     elif event.delta.type == "signature_delta":
@@ -1051,11 +1086,13 @@ class ProviderAnthropic(Provider):
             id=id,
             reasoning_content=reasoning_content,
             reasoning_signature=reasoning_signature or None,
+            replay_origin=replay_origin if reasoning_signature else None,
             completion_status=self._completion_status(stop_reason),
             finish_reason=stop_reason,
             anthropic_content_blocks=[
                 content_blocks[index] for index in sorted(content_blocks)
             ],
+            anthropic_content_blocks_origin=replay_origin,
         )
 
         if final_tool_calls:
@@ -1126,9 +1163,12 @@ class ProviderAnthropic(Provider):
                 for tool_call_result in tool_calls_result:
                     context_query.extend(tool_call_result.to_openai_messages())
 
-        system_prompt, new_messages = await self._prepare_payload(context_query)
-
         model = model or self.get_model()
+        replay_origin = self.get_replay_origin(model=model)
+        system_prompt, new_messages = await self._prepare_payload(
+            context_query,
+            replay_origin=replay_origin,
+        )
 
         self.ensure_output_contract_supported(
             output_contract=output_contract,
@@ -1211,9 +1251,12 @@ class ProviderAnthropic(Provider):
                 for tool_call_result in tool_calls_result:
                     context_query.extend(tool_call_result.to_openai_messages())
 
-        system_prompt, new_messages = await self._prepare_payload(context_query)
-
         model = model or self.get_model()
+        replay_origin = self.get_replay_origin(model=model)
+        system_prompt, new_messages = await self._prepare_payload(
+            context_query,
+            replay_origin=replay_origin,
+        )
 
         self.ensure_output_contract_supported(
             output_contract=output_contract,

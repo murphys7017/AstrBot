@@ -1823,6 +1823,7 @@ class InteractionExpressionAgent:
             tools_call_extra_content=dict(llm_resp.tools_call_extra_content),
             reasoning_content=llm_resp.reasoning_content,
             reasoning_signature=llm_resp.reasoning_signature,
+            replay_origin=llm_resp.replay_origin,
             raw_completion=llm_resp.raw_completion,
             is_chunk=llm_resp.is_chunk,
             id=llm_resp.id,
