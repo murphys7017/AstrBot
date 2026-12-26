@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import json
 from uuid import uuid4
@@ -312,12 +311,16 @@ class OpenApiService(DashboardService):
             )
             return
 
-        message_id = str(post_data.get("message_id") or uuid4())
+        client_message_id = str(post_data.get("message_id") or uuid4())
+        queue_request_id = str(uuid4())
         selected_provider = post_data.get("selected_provider")
         selected_model = post_data.get("selected_model")
         enable_streaming = post_data.get("enable_streaming", True)
 
-        back_queue = webchat_queue_mgr.get_or_create_back_queue(message_id, session_id)
+        back_queue = webchat_queue_mgr.get_or_create_back_queue(
+            queue_request_id,
+            session_id,
+        )
         try:
             chat_queue = webchat_queue_mgr.get_or_create_queue(session_id)
             await chat_queue.put(
@@ -329,7 +332,7 @@ class OpenApiService(DashboardService):
                         "selected_provider": selected_provider,
                         "selected_model": selected_model,
                         "enable_streaming": enable_streaming,
-                        "message_id": message_id,
+                        "message_id": queue_request_id,
                     },
                 )
             )
@@ -348,7 +351,7 @@ class OpenApiService(DashboardService):
                     "type": "session_id",
                     "data": None,
                     "session_id": session_id,
-                    "message_id": message_id,
+                    "message_id": client_message_id,
                 }
             )
 
@@ -356,17 +359,23 @@ class OpenApiService(DashboardService):
             agent_stats = {}
             refs = {}
             while True:
-                try:
-                    result = await asyncio.wait_for(back_queue.get(), timeout=1)
-                except asyncio.TimeoutError:
+                queue_open, result = await webchat_queue_mgr.get_back_queue(
+                    back_queue,
+                    timeout=1,
+                )
+                if not queue_open:
+                    break
+                if result is None:
                     continue
 
                 if not result:
                     continue
 
-                if "message_id" in result and result["message_id"] != message_id:
+                if "message_id" in result and result["message_id"] != queue_request_id:
                     logger.warning("openapi ws stream message_id mismatch")
                     continue
+                if "message_id" in result:
+                    result = {**result, "message_id": client_message_id}
 
                 result_text = result.get("data", "")
                 msg_type = result.get("type")
@@ -427,6 +436,8 @@ class OpenApiService(DashboardService):
                     if chain_type not in ("tool_call", "tool_call_result"):
                         should_save = True
 
+                if webchat_queue_mgr.is_back_queue_deleted(back_queue):
+                    break
                 if should_save:
                     message_parts_to_save = message_accumulator.build_message_parts(
                         include_pending_tool_calls=True
@@ -475,7 +486,7 @@ class OpenApiService(DashboardService):
                 f"Failed to process message: {e}", "PROCESSING_ERROR"
             )
         finally:
-            webchat_queue_mgr.remove_back_queue(message_id)
+            webchat_queue_mgr.remove_back_queue(queue_request_id)
 
     async def chat_ws(self) -> None:
         authed, auth_err = await self._authenticate_chat_ws_api_key()

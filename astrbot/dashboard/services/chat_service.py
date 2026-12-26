@@ -88,7 +88,10 @@ async def track_conversation(convs: dict, conv_id: str):
 
 async def _poll_webchat_stream_result(back_queue, username: str):
     try:
-        result = await asyncio.wait_for(back_queue.get(), timeout=1)
+        queue_open, result = await webchat_queue_mgr.get_back_queue(
+            back_queue,
+            timeout=1,
+        )
     except asyncio.TimeoutError:
         # Return a sentinel so the caller can send an SSE heartbeat to
         # keep the connection alive during long-running operations (e.g.
@@ -100,6 +103,8 @@ async def _poll_webchat_stream_result(back_queue, username: str):
     except Exception as e:
         logger.error(f"WebChat stream error: {e}")
         return None, False
+    if not queue_open:
+        return None, True
     return result, False
 
 
@@ -957,6 +962,8 @@ class ChatService(DashboardService):
 
             async def flush_pending_bot_message():
                 nonlocal message_accumulator, agent_stats, refs
+                if webchat_queue_mgr.is_back_queue_deleted(back_queue):
+                    return None
                 if not (message_accumulator.has_content() or refs or agent_stats):
                     return None
 

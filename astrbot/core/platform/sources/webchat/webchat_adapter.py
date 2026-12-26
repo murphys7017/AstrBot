@@ -115,12 +115,16 @@ class WebChatAdapter(Platform):
             return
 
         for request_id in target_request_ids:
+            back_queue = self._webchat_queue_mgr.get_existing_back_queue(request_id)
+            if back_queue is None:
+                continue
             await WebChatMessageEvent._send(
                 request_id,
                 message_chain,
                 session.session_id,
                 streaming=True,
                 emit_complete=True,
+                back_queue=back_queue,
             )
 
         # If only passive subscription queues exist for this conversation,

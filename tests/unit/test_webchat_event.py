@@ -10,6 +10,7 @@ from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
 from astrbot.core.platform.platform_metadata import PlatformMetadata
 from astrbot.core.platform.sources.webchat.webchat_event import WebChatMessageEvent
+from astrbot.core.platform.sources.webchat.webchat_queue_mgr import WebChatQueueMgr
 
 
 @pytest.fixture
@@ -91,6 +92,28 @@ class TestWebChatMessageEventSend:
         payload = queue.get_nowait()
         assert payload["type"] == "end"
         assert payload["message_id"] == "msg123"
+
+    @pytest.mark.asyncio
+    async def test_deleted_event_queue_is_not_recreated(self, webchat_event):
+        queue_mgr = WebChatQueueMgr()
+        back_queue = queue_mgr.get_or_create_back_queue("msg123", "session123")
+
+        with (
+            patch(
+                "astrbot.core.platform.sources.webchat.webchat_event.webchat_queue_mgr",
+                queue_mgr,
+            ),
+            patch(
+                "astrbot.core.platform.astr_message_event.Metric.upload",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await webchat_event.send(MessageChain([Plain("before deletion")]))
+            queue_mgr.remove_queues("session123")
+            await webchat_event.send(MessageChain([Plain("after deletion")]))
+
+        assert queue_mgr.get_existing_back_queue("msg123") is None
+        assert back_queue.qsize() == 1
 
     @pytest.mark.asyncio
     async def test_complete_visible_turn_emits_end_payload_once(self, webchat_event):
@@ -179,7 +202,9 @@ class TestWebChatMessageEventStreaming:
         assert plain_payload["persona_result_id"] == "result-1"
         assert plain_payload["segment_index"] == 0
         assert plain_payload["delta_index"] == 0
-        assert plain_payload["platform_extras"]["persona_stream"]["status"] == "streaming"
+        assert (
+            plain_payload["platform_extras"]["persona_stream"]["status"] == "streaming"
+        )
         assert record_payload["type"] == "record"
         assert record_payload["chain_type"] == "persona_stream_tts"
         assert record_payload["stream_event"] == "tts_segment"
@@ -216,7 +241,9 @@ class TestWebChatMessageEventStreaming:
 
         plain_payload = queue.get_nowait()
         complete_payload = queue.get_nowait()
-        assert plain_payload["platform_extras"]["persona_stream"]["status"] == "streaming"
+        assert (
+            plain_payload["platform_extras"]["persona_stream"]["status"] == "streaming"
+        )
         assert complete_payload["data"] == "partial"
         assert complete_payload["persona_stream"]["status"] == "incomplete"
 

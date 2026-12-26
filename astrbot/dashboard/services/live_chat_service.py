@@ -303,7 +303,9 @@ class LiveChatService(DashboardService):
         )
         try:
             while True:
-                result = await back_queue.get()
+                queue_open, result = await webchat_queue_mgr.get_back_queue(back_queue)
+                if not queue_open:
+                    break
                 if not result:
                     continue
                 await self._send_chat_payload(session, {"ct": "chat", **result})
@@ -514,6 +516,8 @@ class LiveChatService(DashboardService):
 
             async def flush_pending_bot_message():
                 nonlocal message_accumulator, agent_stats, refs
+                if webchat_queue_mgr.is_back_queue_deleted(back_queue):
+                    return None
                 if not (message_accumulator.has_content() or refs or agent_stats):
                     return None
 
@@ -571,9 +575,13 @@ class LiveChatService(DashboardService):
                     await flush_pending_bot_message()
                     break
 
-                try:
-                    result = await asyncio.wait_for(back_queue.get(), timeout=1)
-                except asyncio.TimeoutError:
+                queue_open, result = await webchat_queue_mgr.get_back_queue(
+                    back_queue,
+                    timeout=1,
+                )
+                if not queue_open:
+                    break
+                if result is None:
                     continue
 
                 if not result:
@@ -829,9 +837,13 @@ class LiveChatService(DashboardService):
                                 break
                         break
 
-                    try:
-                        result = await asyncio.wait_for(back_queue.get(), timeout=0.5)
-                    except asyncio.TimeoutError:
+                    queue_open, result = await webchat_queue_mgr.get_back_queue(
+                        back_queue,
+                        timeout=0.5,
+                    )
+                    if not queue_open:
+                        break
+                    if result is None:
                         continue
 
                     if not result:

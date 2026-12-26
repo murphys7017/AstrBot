@@ -59,7 +59,18 @@ def _attach_delivery_metadata(payload: dict, component) -> None:
 class WebChatMessageEvent(AstrMessageEvent):
     def __init__(self, message_str, message_obj, platform_meta, session_id) -> None:
         super().__init__(message_str, message_obj, platform_meta, session_id)
+        self._webchat_back_queue = webchat_queue_mgr.get_existing_back_queue(
+            str(message_obj.message_id)
+        )
         os.makedirs(attachments_dir, exist_ok=True)
+
+    def _get_back_queue(self) -> asyncio.Queue:
+        if self._webchat_back_queue is None:
+            self._webchat_back_queue = webchat_queue_mgr.get_or_create_back_queue(
+                str(self.message_obj.message_id),
+                _extract_conversation_id(self.session_id),
+            )
+        return self._webchat_back_queue
 
     @staticmethod
     async def _send(
@@ -69,28 +80,40 @@ class WebChatMessageEvent(AstrMessageEvent):
         streaming: bool = False,
         emit_complete: bool = False,
         platform_extras: dict | None = None,
+        back_queue: asyncio.Queue | None = None,
     ) -> str | None:
         platform_extras = _snapshot_platform_extras(platform_extras)
         request_id = str(message_id)
         conversation_id = _extract_conversation_id(session_id)
-        web_chat_back_queue = webchat_queue_mgr.get_or_create_back_queue(
-            request_id,
-            conversation_id,
-        )
+        web_chat_back_queue = back_queue
+        if web_chat_back_queue is None:
+            web_chat_back_queue = webchat_queue_mgr.get_or_create_back_queue(
+                request_id,
+                conversation_id,
+            )
+
+        async def enqueue(payload: dict) -> bool:
+            return await webchat_queue_mgr.put_back_queue(
+                web_chat_back_queue,
+                payload,
+            )
+
         if not message:
-            await web_chat_back_queue.put(
+            await enqueue(
                 {
                     "type": "end",
                     "data": "",
                     "streaming": False,
                     "message_id": message_id,
                     "platform_extras": platform_extras,
-                },  # end means this request is finished
+                },
             )
             return
 
         data = ""
         for comp in message.chain:
+            if webchat_queue_mgr.is_back_queue_closed(web_chat_back_queue):
+                return data
             if isinstance(comp, Plain):
                 data = comp.text
                 payload = {
@@ -102,9 +125,9 @@ class WebChatMessageEvent(AstrMessageEvent):
                     "platform_extras": platform_extras,
                 }
                 _attach_delivery_metadata(payload, comp)
-                await web_chat_back_queue.put(payload)
+                await enqueue(payload)
             elif isinstance(comp, Json):
-                await web_chat_back_queue.put(
+                await enqueue(
                     {
                         "type": "plain",
                         "data": json.dumps(comp.data, ensure_ascii=False),
@@ -125,7 +148,7 @@ class WebChatMessageEvent(AstrMessageEvent):
                 with open(path, "wb") as f:
                     f.write(image_bytes)
                 data = f"[IMAGE]{filename}"
-                await web_chat_back_queue.put(
+                await enqueue(
                     {
                         "type": "image",
                         "data": data,
@@ -151,7 +174,7 @@ class WebChatMessageEvent(AstrMessageEvent):
                     "platform_extras": platform_extras,
                 }
                 _attach_delivery_metadata(payload, comp)
-                await web_chat_back_queue.put(payload)
+                await enqueue(payload)
             elif isinstance(comp, File):
                 # save file to local
                 file_path = await comp.get_file()
@@ -168,7 +191,7 @@ class WebChatMessageEvent(AstrMessageEvent):
                 dest_path = os.path.join(attachments_dir, filename)
                 shutil.copy2(file_path, dest_path)
                 data = f"[FILE]{filename}|{original_name}"
-                await web_chat_back_queue.put(
+                await enqueue(
                     {
                         "type": "file",
                         "data": data,
@@ -181,20 +204,22 @@ class WebChatMessageEvent(AstrMessageEvent):
                 logger.debug(f"webchat 忽略: {comp.type}")
 
         if emit_complete:
-            await web_chat_back_queue.put(
+            await enqueue(
                 {
                     "type": "complete",
                     "data": data,
                     "streaming": streaming,
                     "chain_type": message.type,
                     "message_id": message_id,
-                        "platform_extras": platform_extras,
+                    "platform_extras": platform_extras,
                 },
             )
 
         return data
 
-    async def _send_pending_reasoning(self, platform_extras: dict | None = None) -> None:
+    async def _send_pending_reasoning(
+        self, platform_extras: dict | None = None
+    ) -> None:
         reasoning = self.get_extra("_webchat_pending_reasoning")
         if not reasoning:
             return
@@ -204,6 +229,7 @@ class WebChatMessageEvent(AstrMessageEvent):
             MessageChain(type="reasoning").message(reasoning),
             session_id=self.session_id,
             platform_extras=platform_extras,
+            back_queue=self._get_back_queue(),
         )
 
     async def send(self, message: MessageChain | None) -> None:
@@ -215,7 +241,12 @@ class WebChatMessageEvent(AstrMessageEvent):
         message_id = self.message_obj.message_id
         if message is not None:
             await self._send_pending_reasoning()
-        await WebChatMessageEvent._send(message_id, message, session_id=self.session_id)
+        await WebChatMessageEvent._send(
+            message_id,
+            message,
+            session_id=self.session_id,
+            back_queue=self._get_back_queue(),
+        )
         await super().send(MessageChain([]))
 
     async def send_message_with_extras(
@@ -231,6 +262,7 @@ class WebChatMessageEvent(AstrMessageEvent):
             message,
             session_id=self.session_id,
             platform_extras=platform_extras,
+            back_queue=self._get_back_queue(),
         )
         if record_send_operation:
             await super().send(MessageChain([]))
@@ -242,6 +274,7 @@ class WebChatMessageEvent(AstrMessageEvent):
             self.message_obj.message_id,
             None,
             session_id=self.session_id,
+            back_queue=self._get_back_queue(),
         )
         self.set_extra("_visible_turn_completion_sent", True)
         self.set_extra("_platform_completion_signal_sent", True)
@@ -261,6 +294,7 @@ class WebChatMessageEvent(AstrMessageEvent):
             session_id=self.session_id,
             generator=generator,
             platform_extras=platform_extras,
+            back_queue=self._get_back_queue(),
         )
 
     @staticmethod
@@ -269,6 +303,7 @@ class WebChatMessageEvent(AstrMessageEvent):
         session_id: str,
         generator,
         platform_extras: dict | None = None,
+        back_queue: asyncio.Queue | None = None,
     ) -> None:
         stream_state = {"final_data": "", "reasoning_content": ""}
         stream_metadata = (
@@ -278,10 +313,12 @@ class WebChatMessageEvent(AstrMessageEvent):
         )
         request_id = str(message_id)
         conversation_id = _extract_conversation_id(session_id)
-        web_chat_back_queue = webchat_queue_mgr.get_or_create_back_queue(
-            request_id,
-            conversation_id,
-        )
+        web_chat_back_queue = back_queue
+        if web_chat_back_queue is None:
+            web_chat_back_queue = webchat_queue_mgr.get_or_create_back_queue(
+                request_id,
+                conversation_id,
+            )
 
         async def enqueue_complete(
             status: str | None = None,
@@ -308,9 +345,16 @@ class WebChatMessageEvent(AstrMessageEvent):
             if isinstance(persona_stream, dict):
                 complete_payload["persona_stream"] = dict(persona_stream)
             if best_effort:
-                try:
-                    web_chat_back_queue.put_nowait(complete_payload)
-                except asyncio.QueueFull:
+                delivered = await webchat_queue_mgr.put_back_queue(
+                    web_chat_back_queue,
+                    complete_payload,
+                    best_effort=True,
+                )
+                if (
+                    not delivered
+                    and not webchat_queue_mgr.is_back_queue_closed(web_chat_back_queue)
+                    and web_chat_back_queue.full()
+                ):
                     logger.debug(
                         "Dropping WebChat stream terminal event because the back queue is full: "
                         "message_id=%s status=%s",
@@ -318,7 +362,10 @@ class WebChatMessageEvent(AstrMessageEvent):
                         status,
                     )
             else:
-                await web_chat_back_queue.put(complete_payload)
+                await webchat_queue_mgr.put_back_queue(
+                    web_chat_back_queue,
+                    complete_payload,
+                )
 
         async def send_chunks() -> None:
             async for chain in generator:
@@ -339,14 +386,16 @@ class WebChatMessageEvent(AstrMessageEvent):
                         "data": audio_b64,
                         "streaming": True,
                         "message_id": message_id,
-                        "platform_extras": _snapshot_platform_extras(
-                            platform_extras
-                        ),
+                        "platform_extras": _snapshot_platform_extras(platform_extras),
                     }
                     if text:
                         payload["text"] = text
 
-                    await web_chat_back_queue.put(payload)
+                    if not await webchat_queue_mgr.put_back_queue(
+                        web_chat_back_queue,
+                        payload,
+                    ):
+                        return
                     continue
 
                 result = await WebChatMessageEvent._send(
@@ -355,7 +404,10 @@ class WebChatMessageEvent(AstrMessageEvent):
                     session_id=session_id,
                     streaming=True,
                     platform_extras=platform_extras,
+                    back_queue=web_chat_back_queue,
                 )
+                if webchat_queue_mgr.is_back_queue_closed(web_chat_back_queue):
+                    return
                 if not result or chain.type == "persona_stream_tts":
                     continue
                 if chain.type == "reasoning":
@@ -367,9 +419,7 @@ class WebChatMessageEvent(AstrMessageEvent):
             await send_chunks()
         except asyncio.CancelledError:
             if isinstance(stream_metadata, dict):
-                await asyncio.shield(
-                    enqueue_complete("cancelled", best_effort=True)
-                )
+                await asyncio.shield(enqueue_complete("cancelled", best_effort=True))
             raise
         except Exception:
             if isinstance(stream_metadata, dict):
@@ -389,5 +439,6 @@ class WebChatMessageEvent(AstrMessageEvent):
             message_id=self.message_obj.message_id,
             session_id=self.session_id,
             generator=generator,
+            back_queue=self._get_back_queue(),
         )
         await super().send_streaming(generator, use_fallback)

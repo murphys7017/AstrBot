@@ -40,6 +40,16 @@ self_upstream_absorption_20261227:
     skill directories and the previous config. Removed obsolete system-temp
     setup from ZIP tests; retained its module import because existing sandbox
     cache tests use it as a compatibility patch point.
+    Refreshed official upstream/master to f39e1ce713f92a3a7ebf1640b6a718d488927f44
+    and adapted the WebChat stream lifecycle behavior from upstream 22f974ca5.
+    Response queues now wake blocked readers and writers when removed, event
+    writers retain their original queue so deletion cannot recreate it, and
+    Dashboard consumers exit on closure without persisting deleted-session
+    output. Preprocessing failures and canceled listeners emit a bounded
+    terminal frame; listener cleanup supports restart. Open API WebSocket
+    requests use unique internal queue IDs while preserving client-visible IDs.
+    Local scheduler and EventBus already close visible turns on failure or
+    cancellation, so that portion was kept as-is.
   validation: >-
     Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
     passed. Changed Python files passed Ruff and compileall; state YAML parsing
@@ -47,13 +57,17 @@ self_upstream_absorption_20261227:
     including expected Pydantic fixture warnings for deliberately invalid
     Anthropic tool inputs. Skill ZIP, sandbox cache, CLI archive, and computer
     filesystem suites passed: 32 passed. Changed Python files passed Ruff and
-    compileall, and git diff --check passed.
+    compileall, and git diff --check passed. WebChat queue, event, Open API
+    request-ID, and Chat route suites passed: 19 passed. Changed files passed
+    Ruff, compileall, and git diff --check.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.
     No live Dashboard upload was run. Continue checking upstream/master
     candidates against local behavior and runtime boundaries before adapting
-    them.
+    them. The broader upstream scheduler and agent cleanup changes were not
+    ported because the local scheduler already has visible-turn closure and
+    the remaining internal stage structure is different.
 
 self_upstream_absorption_20261218:
   date: '2026-12-18'
