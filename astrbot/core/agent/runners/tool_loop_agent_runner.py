@@ -47,6 +47,7 @@ from astrbot.core.persona_error_reply import (
 from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
 from astrbot.core.provider.entities import (
     LLMResponse,
+    ProviderCompletionStatus,
     ProviderRequest,
     ToolCallsResult,
 )
@@ -1404,7 +1405,11 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name and not has_terminal_tool_call:
-            if self.tool_schema_mode == "skills_like":
+            if (
+                self.tool_schema_mode == "skills_like"
+                and llm_resp.completion_status
+                is not ProviderCompletionStatus.INCOMPLETE
+            ):
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if not requery_resp.tools_call_name:
                     llm_resp = requery_resp
@@ -1728,6 +1733,18 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
             )
             try:
+                if (
+                    llm_response.completion_status
+                    is ProviderCompletionStatus.INCOMPLETE
+                ):
+                    _append_tool_call_result(
+                        func_tool_id,
+                        f"error: Tool '{func_tool_name}' was not executed because "
+                        "the provider response was incomplete and its arguments may "
+                        "be truncated. Re-issue the tool call with complete arguments.",
+                    )
+                    continue
+
                 if not req.func_tool:
                     return
 

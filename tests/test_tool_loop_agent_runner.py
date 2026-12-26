@@ -24,7 +24,12 @@ from astrbot.core.message.components import Image
 from astrbot.core.message.message_event_result import MessageChain
 from astrbot.core.output_contract import CompiledOutputContract, OutputContract
 from astrbot.core.provider.cache_diagnostics import log_prompt_cache_cohort
-from astrbot.core.provider.entities import LLMResponse, ProviderRequest, TokenUsage
+from astrbot.core.provider.entities import (
+    LLMResponse,
+    ProviderCompletionStatus,
+    ProviderRequest,
+    TokenUsage,
+)
 from astrbot.core.provider.provider import Provider
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
@@ -2670,6 +2675,72 @@ async def test_invalid_local_tool_arguments_are_rejected_before_handler(
         if getattr(message, "role", None) == "tool"
     )
     assert "Invalid arguments" in str(tool_message.content)
+
+
+@pytest.mark.asyncio
+async def test_incomplete_provider_tool_call_is_rejected_before_handler(
+    runner, mock_hooks
+):
+    class RecordingExecutor:
+        called = False
+
+        @classmethod
+        def execute(cls, tool, run_context, **tool_args):
+            cls.called = True
+            return MockToolExecutor.execute(tool, run_context, **tool_args)
+
+    class SingleResponseProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                return LLMResponse(
+                    role="assistant",
+                    completion_text="",
+                    tools_call_name=["test_tool"],
+                    tools_call_args=[{"query": "partial"}],
+                    tools_call_ids=["call_truncated"],
+                    completion_status=ProviderCompletionStatus.INCOMPLETE,
+                    finish_reason="length",
+                )
+            return LLMResponse(
+                role="assistant",
+                completion_text="done",
+                usage=TokenUsage(input_other=1, output=1),
+            )
+
+    provider = SingleResponseProvider()
+    handler = AsyncMock()
+    tool = FunctionTool(
+        name="test_tool",
+        description="A test tool.",
+        parameters={"type": "object", "properties": {"query": {"type": "string"}}},
+        handler=handler,
+    )
+    request = ProviderRequest(
+        prompt="Use the tool",
+        func_tool=ToolSet(tools=[tool]),
+        contexts=[],
+    )
+    await runner.reset(
+        provider=provider,
+        request=request,
+        run_context=ContextWrapper(context=None),
+        tool_executor=RecordingExecutor(),
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(1):
+        pass
+
+    assert RecordingExecutor.called is False
+    assert handler.await_count == 0
+    tool_message = next(
+        message
+        for message in runner.run_context.messages
+        if getattr(message, "role", None) == "tool"
+    )
+    assert "provider response was incomplete" in str(tool_message.content)
 
 
 @pytest.mark.asyncio

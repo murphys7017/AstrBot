@@ -65,7 +65,14 @@ self_upstream_absorption_20261218:
     configuration, and Dashboard conversation-title, model-label, and
     actionable model-error improvements. Also adapted file captions and
     attachment names to the local message-tool schema. No upstream branch was
-    merged.
+    merged. Against upstream/master fa267541361ff3be158a051d137e9a47777a4bce,
+    adapted the incomplete-provider-response boundary so truncated tool-call
+    arguments are returned as tool errors without invoking handlers. Reviewed
+    the latest segmented-reply and Telegram fixes: multiple-capture regex
+    handling, blank-chunk filtering, and whitespace-only mention handling are
+    already implemented locally. The Telegram keyboard-placement portion
+    depends on an inline-keyboard send path not present in this checkout and
+    was not ported.
   validation: >-
     Focused Python tests passed: 140 passed. Changed Python files passed Ruff,
     compileall, and git diff --check. Dashboard vue-tsc and production build
@@ -102,6 +109,10 @@ self_upstream_absorption_20261218:
     and detects broken symlinks. Seven focused plugin-manager cases passed and
     scoped Ruff and diff checks passed. The full plugin-manager file reported
     54 passed and 6 failures in existing activation, update, and reload fixtures.
+    The complete tool-loop runner module passed (56 tests); the result-decoration
+    suite passed (2), and focused Telegram blank-chunk and whitespace-mention
+    cases passed (2). Ruff and git diff --check passed for the runner adaptation.
+    No live provider call was made.
   limitations: >-
     ActiveEventRegistry stop-callback and platform-cleanup restructuring was
     skipped because the local lifecycle model is not structurally compatible.
