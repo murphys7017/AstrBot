@@ -2,10 +2,14 @@ import json
 
 import pytest
 from anthropic import _base_client as anthropic_base_client
-from anthropic.types import MessageDeltaUsage, Usage
+from anthropic.types import Message, MessageDeltaUsage, ToolUseBlock, Usage
 
 from astrbot.core.agent.tool import FunctionTool, ToolSet
-from astrbot.core.provider.entities import TokenUsage
+from astrbot.core.exceptions import ToolCallArgumentError
+from astrbot.core.provider.entities import (
+    ProviderCompletionStatus,
+    TokenUsage,
+)
 from astrbot.core.provider.sources.anthropic_source import ProviderAnthropic
 
 sdk_httpx = getattr(
@@ -127,7 +131,14 @@ def test_anthropic_update_usage_omitted_fields_are_preserved():
     assert token_usage.output == 7
 
 
-def _tool_use_stream(partial_json: str, start_input: dict) -> bytes:
+def _tool_use_stream(
+    partial_json: str,
+    start_input: dict,
+    *,
+    stop_reason: str | None = "tool_use",
+    include_block_stop: bool = True,
+    include_message_stop: bool = True,
+) -> bytes:
     events = [
         {
             "type": "message_start",
@@ -157,13 +168,17 @@ def _tool_use_stream(partial_json: str, start_input: dict) -> bytes:
             "index": 0,
             "delta": {"type": "input_json_delta", "partial_json": partial_json},
         },
-        {"type": "content_block_stop", "index": 0},
+        *(
+            [{"type": "content_block_stop", "index": 0}]
+            if include_block_stop
+            else []
+        ),
         {
             "type": "message_delta",
-            "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+            "delta": {"stop_reason": stop_reason, "stop_sequence": None},
             "usage": {"output_tokens": 5},
         },
-        {"type": "message_stop"},
+        *([{"type": "message_stop"}] if include_message_stop else []),
     ]
     return "".join(
         f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
@@ -232,6 +247,229 @@ async def test_anthropic_stream_preserves_empty_and_started_tool_input(
         assert response.tools_call_name == ["get_time"]
         assert response.tools_call_args == [expected_args]
         assert response.tools_call_ids == ["toolu_01"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "partial_json",
+        "stop_reason",
+        "include_block_stop",
+        "include_message_stop",
+        "expected_status",
+        "expected_error",
+    ),
+    [
+        (
+            '{"unfinished":',
+            "tool_use",
+            True,
+            True,
+            ProviderCompletionStatus.COMPLETED,
+            "Invalid JSON arguments",
+        ),
+        (
+            "[1, 2]",
+            "tool_use",
+            True,
+            True,
+            ProviderCompletionStatus.COMPLETED,
+            "JSON object",
+        ),
+        (
+            '{"value": 1}',
+            "max_tokens",
+            True,
+            True,
+            ProviderCompletionStatus.INCOMPLETE,
+            None,
+        ),
+        (
+            '{"unfinished":',
+            "max_tokens",
+            False,
+            True,
+            ProviderCompletionStatus.INCOMPLETE,
+            "Invalid JSON arguments",
+        ),
+        (
+            '{"value": 1}',
+            "tool_use",
+            True,
+            False,
+            ProviderCompletionStatus.INCOMPLETE,
+            None,
+        ),
+    ],
+)
+async def test_anthropic_stream_rejects_malformed_or_incomplete_tool_calls(
+    monkeypatch,
+    partial_json,
+    stop_reason,
+    include_block_stop,
+    include_message_stop,
+    expected_status,
+    expected_error,
+):
+    body = _tool_use_stream(
+        partial_json,
+        {},
+        stop_reason=stop_reason,
+        include_block_stop=include_block_stop,
+        include_message_stop=include_message_stop,
+    )
+    transport = sdk_httpx.MockTransport(
+        lambda request: sdk_httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=body,
+        )
+    )
+    monkeypatch.setattr(
+        ProviderAnthropic,
+        "_create_http_client",
+        lambda self, provider_config: sdk_httpx.AsyncClient(transport=transport),
+    )
+    provider = ProviderAnthropic(
+        {
+            "id": "test",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-test",
+            "api_base": "https://api.anthropic.test",
+        },
+        {},
+    )
+
+    try:
+        responses = [
+            response
+            async for response in provider._query_stream(
+                {
+                    "messages": [{"role": "user", "content": "Run the tool."}],
+                    "model": "claude-test",
+                },
+                None,
+            )
+        ]
+    finally:
+        await provider.terminate()
+
+    tool_chunks = [response for response in responses if response.role == "tool"]
+    final = responses[-1]
+    assert tool_chunks == []
+    assert final.tools_call_ids == ["toolu_01"]
+    assert final.completion_status is expected_status
+    if expected_error:
+        assert expected_error in final.tools_call_errors["toolu_01"]
+    else:
+        assert final.tools_call_errors == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool_input", "expected_error"),
+    [
+        ({"query": "weather"}, None),
+        (["weather"], "JSON object"),
+        ("{unfinished", "Invalid JSON arguments"),
+    ],
+)
+async def test_anthropic_query_validates_tool_use_input(
+    monkeypatch, tool_input, expected_error
+):
+    block = ToolUseBlock.model_construct(
+        type="tool_use",
+        id="toolu_01",
+        name="lookup",
+        input=tool_input,
+    )
+    completion = Message.model_construct(
+        id="msg_tool",
+        content=[block],
+        model="claude-test",
+        role="assistant",
+        stop_reason="tool_use",
+        stop_sequence=None,
+        type="message",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+    provider = ProviderAnthropic(
+        {
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-test",
+        },
+        {},
+    )
+
+    async def fake_create(**kwargs):
+        return completion
+
+    monkeypatch.setattr(provider.client.messages, "create", fake_create)
+    try:
+        response = await provider._query(
+            {"model": "claude-test", "messages": []},
+            None,
+        )
+    finally:
+        await provider.terminate()
+
+    assert response.tools_call_ids == ["toolu_01"]
+    if expected_error:
+        assert response.tools_call_args == [{}]
+        assert expected_error in response.tools_call_errors["toolu_01"]
+    else:
+        assert response.tools_call_args == [{"query": "weather"}]
+        assert response.tools_call_errors == {}
+
+
+@pytest.mark.asyncio
+async def test_anthropic_query_rejects_invalid_calls_with_duplicate_ids(monkeypatch):
+    blocks = [
+        ToolUseBlock.model_construct(
+            type="tool_use",
+            id="toolu_duplicate",
+            name="lookup",
+            input="{unfinished",
+        ),
+        ToolUseBlock.model_construct(
+            type="tool_use",
+            id="toolu_duplicate",
+            name="lookup",
+            input={"query": "weather"},
+        ),
+    ]
+    completion = Message.model_construct(
+        id="msg_duplicate",
+        content=blocks,
+        model="claude-test",
+        role="assistant",
+        stop_reason="tool_use",
+        stop_sequence=None,
+        type="message",
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+    provider = ProviderAnthropic(
+        {
+            "id": "anthropic-test",
+            "type": "anthropic_chat_completion",
+            "key": ["sk-test"],
+            "model": "claude-test",
+        },
+        {},
+    )
+
+    async def fake_create(**kwargs):
+        return completion
+
+    monkeypatch.setattr(provider.client.messages, "create", fake_create)
+    try:
+        with pytest.raises(ToolCallArgumentError, match="duplicate"):
+            await provider._query({"model": "claude-test", "messages": []}, None)
+    finally:
+        await provider.terminate()
 
 
 @pytest.mark.asyncio

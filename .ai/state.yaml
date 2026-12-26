@@ -26,10 +26,18 @@ self_upstream_absorption_20261227:
     Terminal tools and skills-like re-query paths preserve the same rejection
     behavior. Kept the existing LLMResponse positional constructor order and
     appended the new error field to maintain provider/plugin compatibility.
+    Extended malformed tool-call handling to Anthropic: non-stream responses
+    validate tool input objects, raw SSE streaming preserves malformed and
+    unfinished calls for runner rejection, max-token and missing-termination
+    responses are marked incomplete, and ambiguous call IDs fail at the provider
+    boundary. Anthropic continuation blocks retain normalized arguments for
+    valid tool-result round trips.
   validation: >-
-    Focused OpenAI, Responses, and tool-loop suites passed: 172 passed with
-    three deprecation warnings. Changed Python files passed Ruff and compileall;
-    state YAML parsing and git diff --check passed.
+    Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
+    passed. Changed Python files passed Ruff and compileall; state YAML parsing
+    and git diff --check passed. The run reported 11 SDK/deprecation warnings,
+    including expected Pydantic fixture warnings for deliberately invalid
+    Anthropic tool inputs.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.

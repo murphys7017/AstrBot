@@ -13,6 +13,10 @@ class EmptyModelOutputError(AstrBotError):
     """Raised when the model response contains no usable assistant output."""
 
 
+class ToolCallArgumentError(AstrBotError):
+    """Raised when tool-call metadata is too malformed to continue safely."""
+
+
 class KnowledgeBaseUploadError(AstrBotError):
     """Raised when knowledge base upload fails with a user-facing message."""
 
