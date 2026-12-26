@@ -725,38 +725,33 @@ async def test_handle_api_error_invalid_attachment_after_fallback_raises():
 
 
 @pytest.mark.asyncio
-async def test_text_chat_returns_success_on_last_recovery_attempt(monkeypatch):
+async def test_text_chat_does_not_retry_context_overflow(monkeypatch):
     provider = _make_provider()
     provider._MAX_RECOVERY_ATTEMPTS = 2
-    expected = LLMResponse(role="assistant", completion_text="recovered")
     call_count = 0
 
     async def fake_query(payloads, tools, **_kwargs):
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
-            raise Exception("maximum context length exceeded")
-        assert payloads["messages"] == []
-        assert tools is None
-        return expected
+        raise Exception("maximum context length exceeded")
 
     monkeypatch.setattr(provider, "_query", fake_query)
     try:
-        result = await provider.text_chat(
-            contexts=[
-                {"role": "user", "content": "old request"},
-                {"role": "assistant", "content": "old response"},
-            ],
-        )
+        with pytest.raises(Exception, match="maximum context length"):
+            await provider.text_chat(
+                contexts=[
+                    {"role": "user", "content": "old request"},
+                    {"role": "assistant", "content": "old response"},
+                ],
+            )
     finally:
         await provider.terminate()
 
-    assert result is expected
-    assert call_count == 2
+    assert call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_context_overflow_with_429_text_does_not_rotate_api_key():
+async def test_context_overflow_with_429_text_preserves_history_and_key():
     provider = _make_provider({"key": ["first-key", "second-key"]})
     messages = [
         {"role": "user", "content": "earlier input"},
@@ -768,16 +763,18 @@ async def test_context_overflow_with_429_text_does_not_rotate_api_key():
     original_count = len(messages)
 
     try:
-        state = await provider._handle_api_error(
-            RuntimeError("maximum context length exceeded (429 tokens)"),
-            state,
-        )
+        with pytest.raises(RuntimeError, match="maximum context length"):
+            await provider._handle_api_error(
+                RuntimeError("maximum context length exceeded (429 tokens)"),
+                state,
+            )
     finally:
         await provider.terminate()
 
-    assert state.last_recovery_reason == "context_truncated"
     assert state.chosen_key == chosen_key
-    assert len(state.context_query) < original_count
+    assert len(state.context_query) == original_count
+    assert state.context_query == messages
+    assert state.payloads["messages"] == messages
 
 
 @pytest.mark.asyncio

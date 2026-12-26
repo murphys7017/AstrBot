@@ -1477,18 +1477,8 @@ class ProviderOpenAIOfficial(Provider):
     ) -> _ChatRecoveryState:
         """处理API错误并尝试恢复"""
         error_text = str(e).lower()
-        if "maximum context length" in error_text or "context length" in error_text:
-            logger.warning(
-                "上下文长度超过限制。尝试弹出最早的记录然后重试。当前记录条数: %s",
-                len(state.context_query),
-            )
-            previous_count = len(state.context_query)
-            await self.pop_record(state.context_query)
-            if len(state.context_query) >= previous_count:
-                raise e
-            state.payloads["messages"] = state.context_query
-            state.last_recovery_reason = "context_truncated"
-            return state
+        if "context length" in error_text:
+            raise e
         if "429" in str(e):
             if state.chosen_key in state.available_api_keys:
                 state.available_api_keys.remove(state.chosen_key)

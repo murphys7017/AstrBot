@@ -60,6 +60,16 @@ self_upstream_absorption_20261227:
     were not duplicated. Adapted the remaining Jinja whitespace-control
     placeholder recognition and made the trusted runtime override caller data
     for both explicit and automatic injection.
+    Adapted upstream 50eb0cb07 OpenAI context-overflow recovery: requests now
+    return the provider error without silently dropping old conversation
+    messages or mistaking a reported token count containing 429 for key
+    rotation. The shared handler covers Chat and Responses providers.
+    Reviewed the next upstream batch: FAISS contracts, literal search, Unicode
+    serialization, stable plugin ordering, and guarded-tool argument filtering
+    are already covered locally. Agent journal and delta updates depend on
+    upstream runtime/writer classes absent here; the trace redesign depends on
+    APIs not present in this Dashboard; per-event media caching crosses local
+    event and media ownership boundaries and remains deferred.
   validation: >-
     Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
     passed. Changed Python files passed Ruff and compileall; state YAML parsing
@@ -75,6 +85,8 @@ self_upstream_absorption_20261227:
     remain. Final Dashboard diff passed git diff --check.
     T2I network strategy and template manager suites passed: 9 tests. Changed
     Python files passed Ruff and compileall; git diff --check passed.
+    OpenAI source and Responses suites passed: 109 tests. Changed Python files
+    passed Ruff and compileall; git diff --check passed.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.
