@@ -18,7 +18,9 @@ ASTRBOT_T2I_DEFAULT_ENDPOINT = "https://t2i.soulter.top/text2img"
 T2I_REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60, connect=10)
 T2I_NON_RETRYABLE_STATUS_CODES = frozenset({400, 413, 415, 422})
 SHIKI_RUNTIME_SCRIPT_ID = "astrbot-t2i-shiki-runtime"
-SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(r"\{\{\s*shiki_runtime\s*\|\s*safe\s*\}\}")
+SHIKI_RUNTIME_TEMPLATE_PATTERN = re.compile(
+    r"\{\{-?\s*shiki_runtime\s*\|\s*safe\s*-?\}\}"
+)
 JINJA_SYNTAX_PATTERN = re.compile(r"\{[{%#]")
 JINJA_RAW_OPEN_PATTERN = re.compile(r"{%-?\s*raw\s*-?%}")
 JINJA_RAW_CLOSE_PATTERN = re.compile(r"{%-?\s*endraw\s*-?%}")
@@ -292,7 +294,7 @@ class NetworkRenderStrategy(RenderStrategy):
     @staticmethod
     def _prepare_template_sync(tmpl_str: str, tmpl_data: dict) -> tuple[str, dict]:
         if SHIKI_RUNTIME_TEMPLATE_PATTERN.search(tmpl_str):
-            return tmpl_str, {"shiki_runtime": get_shiki_runtime()} | tmpl_data
+            return tmpl_str, tmpl_data | {"shiki_runtime": get_shiki_runtime()}
 
         if (
             SHIKI_RUNTIME_SCRIPT_ID in tmpl_str
@@ -319,7 +321,7 @@ class NetworkRenderStrategy(RenderStrategy):
         if _is_inside_jinja_raw_block(tmpl_str, index):
             script = f"{{% endraw %}}{script}{{% raw %}}"
         tmpl_str = tmpl_str[:index] + script + tmpl_str[index:]
-        tmpl_data = {"shiki_runtime": runtime} | tmpl_data
+        tmpl_data = tmpl_data | {"shiki_runtime": runtime}
         return tmpl_str, tmpl_data
 
     async def render(

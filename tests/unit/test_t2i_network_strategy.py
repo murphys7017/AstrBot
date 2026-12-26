@@ -30,10 +30,23 @@ def test_prepare_template_injects_shiki_runtime_for_code(monkeypatch):
     )
 
     prepared, data = network_strategy.NetworkRenderStrategy._prepare_template_sync(
-        template, {"text": "```python\nprint(1)\n```"}
+        template,
+        {"text": "```python\nprint(1)\n```", "shiki_runtime": "untrusted override"},
     )
 
     assert "{{ shiki_runtime | safe }}" in prepared
+    assert data["shiki_runtime"] == "runtime"
+
+
+def test_prepare_template_recognizes_trimmed_runtime_placeholder(monkeypatch):
+    monkeypatch.setattr(network_strategy, "get_shiki_runtime", lambda: "runtime")
+    template = "<script>{{- shiki_runtime | safe -}}</script>"
+
+    prepared, data = network_strategy.NetworkRenderStrategy._prepare_template_sync(
+        template, {"shiki_runtime": "untrusted override"}
+    )
+
+    assert prepared == template
     assert data["shiki_runtime"] == "runtime"
 
 

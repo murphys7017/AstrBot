@@ -55,6 +55,11 @@ self_upstream_absorption_20261227:
     base switch and old documentation, and redirected legacy Alkaid SPA routes
     to the native knowledge base. Confirmed that the local static route table
     already preserves the four established Alkaid entry paths.
+    Reviewed upstream a3f2be5fc T2I Shiki lazy-loading behavior. The local
+    bundle and runtime injection already load Shiki on demand, so those parts
+    were not duplicated. Adapted the remaining Jinja whitespace-control
+    placeholder recognition and made the trusted runtime override caller data
+    for both explicit and automatic injection.
   validation: >-
     Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
     passed. Changed Python files passed Ruff and compileall; state YAML parsing
@@ -68,6 +73,8 @@ self_upstream_absorption_20261227:
     The Dashboard typecheck and production build passed with 2715 modules
     transformed; the existing mdi-platform and mdi-subset icon scan warnings
     remain. Final Dashboard diff passed git diff --check.
+    T2I network strategy and template manager suites passed: 9 tests. Changed
+    Python files passed Ruff and compileall; git diff --check passed.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.
