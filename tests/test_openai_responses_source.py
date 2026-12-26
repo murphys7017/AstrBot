@@ -236,6 +236,31 @@ def test_response_parser_keeps_reasoning_state_and_origin():
     assert json.loads(think_part.encrypted)["items"][0]["encrypted_content"] == "opaque"
 
 
+def test_response_parser_marks_invalid_tool_arguments():
+    response = Response.model_construct(
+        id="resp_invalid_tool",
+        status="completed",
+        output=[
+            SimpleNamespace(
+                type="function_call",
+                id="fc_1",
+                call_id="call_invalid",
+                name="lookup",
+                arguments='{"secret":"unfinished',
+            )
+        ],
+        output_text="",
+        usage=None,
+    )
+
+    parsed = ProviderOpenAIResponses._parse_response(response, ToolSet([]))
+
+    assert parsed.tools_call_args == [{}]
+    assert "call_invalid" in parsed.tools_call_errors
+    assert "Invalid JSON arguments" in parsed.tools_call_errors["call_invalid"]
+    assert "secret" not in parsed.tools_call_errors["call_invalid"]
+
+
 def test_converted_history_is_accepted_by_openai_responses_schema():
     _, response_input = ProviderOpenAIResponses._messages_to_response_input(
         [

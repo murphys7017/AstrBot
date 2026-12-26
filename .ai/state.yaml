@@ -18,13 +18,23 @@ self_upstream_absorption_20261227:
     to use the fallback provider's own model. Review found that custom
     extra_body model overrides must take precedence when computing replay
     origins; this was corrected and covered by provider-boundary tests.
+    Refreshed upstream/master successfully to fa267541361ff3be158a051d137e9a47777a4bce
+    (2026-12-26). Adapted incomplete and malformed OpenAI tool-call protection:
+    strict object-only argument parsing carries safe per-call errors to the
+    runner, invalid calls are never executed, incomplete streamed tool calls
+    are rejected, and repeated all-invalid rounds stop with an actionable error.
+    Terminal tools and skills-like re-query paths preserve the same rejection
+    behavior. Kept the existing LLMResponse positional constructor order and
+    appended the new error field to maintain provider/plugin compatibility.
   validation: >-
-    The focused provider and tool-loop suites passed: 207 passed. Changed
-    Python files passed Ruff and compileall; git diff --check passed.
+    Focused OpenAI, Responses, and tool-loop suites passed: 172 passed with
+    three deprecation warnings. Changed Python files passed Ruff and compileall;
+    state YAML parsing and git diff --check passed.
   limitations: >-
-    Fetching upstream/master failed because the HTTPS connection was reset.
-    Continue comparison using the provided local official checkout if present;
-    the cached upstream/master ref may be stale.
+    No live provider request was made. Strict parsing intentionally rejects
+    malformed JSON that older code attempted to repair before tool execution.
+    Continue checking upstream/master candidates against local behavior and
+    runtime boundaries before adapting them.
 
 self_upstream_absorption_20261218:
   date: '2026-12-18'

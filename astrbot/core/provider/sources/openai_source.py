@@ -13,7 +13,6 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from json_repair import repair_json
 from openai import (
     AsyncAzureOpenAI,
     AsyncOpenAI,
@@ -47,6 +46,7 @@ from astrbot.core.provider.entities import (
     ProviderCompletionStatus,
     TokenUsage,
     ToolCallsResult,
+    parse_tool_call_arguments,
 )
 from astrbot.core.provider.output_contract_tools import (
     resolve_output_contract_binding,
@@ -981,6 +981,13 @@ class ProviderOpenAIOfficial(Provider):
                 allow_empty_output=bool(streamed_text.strip()) and not has_final_text,
                 replay_origin=replay_origin,
             )
+            if (
+                final_completion.choices
+                and final_completion.choices[0].message.tool_calls
+                and final_completion.choices[0].finish_reason is None
+            ):
+                llm_response.completion_status = ProviderCompletionStatus.INCOMPLETE
+                llm_response.finish_reason = "missing_finish_reason"
             self._log_prompt_cache_usage(
                 final_completion,
                 model=payloads.get("model"),
@@ -1214,6 +1221,7 @@ class ProviderOpenAIOfficial(Provider):
             func_name_ls = []
             tool_call_ids = []
             tool_call_extra_content_dict = {}
+            tool_call_errors = {}
             for tool_call in choice.message.tool_calls:
                 if isinstance(tool_call, str):
                     # workaround for #1359
@@ -1224,25 +1232,11 @@ class ProviderOpenAIOfficial(Provider):
                     raise Exception("工具集未提供")
 
                 if tool_call.type == "function":
-                    # workaround for #1454
-                    if isinstance(tool_call.function.arguments, str):
-                        try:
-                            args = repair_json(
-                                tool_call.function.arguments,
-                                return_objects=True,
-                            )
-                            if not isinstance(args, dict):
-                                raise ValueError(
-                                    "tool call arguments must repair to a JSON object"
-                                )
-                        except Exception as e:  # noqa: BLE001
-                            logger.error(f"修复工具调用参数失败: {e}")
-                            args = {}
-                    else:
-                        args = tool_call.function.arguments
-                    # Some API may return None for tools with no parameters
-                    if args is None:
-                        args = {}
+                    args, arg_error = parse_tool_call_arguments(
+                        tool_call.function.arguments
+                    )
+                    if arg_error:
+                        tool_call_errors[tool_call.id] = arg_error
                     args_ls.append(args)
                     func_name_ls.append(tool_call.function.name)
                     tool_call_ids.append(tool_call.id)
@@ -1269,6 +1263,7 @@ class ProviderOpenAIOfficial(Provider):
             llm_response.tools_call_name = func_name_ls
             llm_response.tools_call_ids = tool_call_ids
             llm_response.tools_call_extra_content = tool_call_extra_content_dict
+            llm_response.tools_call_errors = tool_call_errors
         # specially handle finish reason
         if choice.finish_reason == "content_filter":
             raise Exception(

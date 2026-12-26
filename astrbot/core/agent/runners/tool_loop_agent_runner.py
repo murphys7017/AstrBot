@@ -131,6 +131,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
     EMPTY_OUTPUT_RETRY_ATTEMPTS = 3
     EMPTY_OUTPUT_RETRY_WAIT_MIN_S = 1
     EMPTY_OUTPUT_RETRY_WAIT_MAX_S = 4
+    MAX_CONSECUTIVE_TOOL_ARG_ERROR_ROUNDS = 2
     USER_INTERRUPTION_MESSAGE = (
         "[SYSTEM: User actively interrupted the response generation. "
         "Partial output before interruption is preserved.]"
@@ -234,6 +235,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 non_terminal_tools,
             )
         await self._finish_run(llm_resp)
+
+    def _fail_step(self, llm_resp: LLMResponse) -> AgentResponse:
+        self.final_llm_resp = llm_resp
+        self.stats.end_time = time.time()
+        self._transition_state(AgentState.ERROR)
+        self._resolve_unconsumed_follow_ups()
+        custom_error_message = self._get_persona_custom_error_message()
+        error_text = custom_error_message or (
+            f"LLM 响应错误: {llm_resp.completion_text or '未知错误'}"
+        )
+        return AgentResponse(
+            type="err",
+            data=AgentResponseData(
+                chain=MessageChain().message(error_text),
+            ),
+        )
 
     async def _finish_run(self, llm_resp: LLMResponse) -> None:
         self.final_llm_resp = llm_resp
@@ -343,6 +360,7 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         self._follow_up_seq = 0
         self._last_tool_name: str | None = None
         self._same_tool_streak = 0
+        self._consecutive_tool_arg_error_rounds = 0
         self._step_budget_max: int | None = None
         self._step_budget_used = 0
         self._step_budget_notified: set[int] = set()
@@ -1367,22 +1385,22 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
         llm_resp = llm_resp_result
         self._normalize_tool_call_shape(llm_resp)
 
-        if llm_resp.role == "err":
-            # 如果 LLM 响应错误，转换到错误状态
-            self.final_llm_resp = llm_resp
-            self.stats.end_time = time.time()
-            self._transition_state(AgentState.ERROR)
-            self._resolve_unconsumed_follow_ups()
-            custom_error_message = self._get_persona_custom_error_message()
-            error_text = custom_error_message or (
-                f"LLM 响应错误: {llm_resp.completion_text or '未知错误'}"
-            )
-            yield AgentResponse(
-                type="err",
-                data=AgentResponseData(
-                    chain=MessageChain().message(error_text),
+        if any(name in self.terminal_tool_names for name in llm_resp.tools_call_name) and (
+            llm_resp.completion_status is ProviderCompletionStatus.INCOMPLETE
+            or llm_resp.tools_call_errors
+        ):
+            reason = next(iter(llm_resp.tools_call_errors.values()), None)
+            llm_resp = LLMResponse(
+                role="err",
+                completion_text=(
+                    "Terminal tool response was rejected because its arguments "
+                    "were invalid or incomplete"
+                    + (f": {reason}" if reason else ".")
                 ),
             )
+
+        if llm_resp.role == "err":
+            yield self._fail_step(llm_resp)
             return
 
         if buffered_streaming_responses and not llm_resp.tools_call_name:
@@ -1431,13 +1449,14 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
 
         # 如果有工具调用，还需处理工具调用
         if llm_resp.tools_call_name and not has_terminal_tool_call:
-            if (
-                self.tool_schema_mode == "skills_like"
-                and llm_resp.completion_status
-                is not ProviderCompletionStatus.INCOMPLETE
-            ):
+            reject_all_stage1 = self.tool_schema_mode == "skills_like" and (
+                llm_resp.completion_status is ProviderCompletionStatus.INCOMPLETE
+                or bool(llm_resp.tools_call_errors)
+            )
+            if self.tool_schema_mode == "skills_like" and not reject_all_stage1:
                 requery_resp, _ = await self._resolve_tool_exec(llm_resp)
                 if not requery_resp.tools_call_name:
+                    self._consecutive_tool_arg_error_rounds = 0
                     llm_resp = requery_resp
                     logger.warning(
                         "skills_like tool re-query returned no tool calls; fallback to assistant response."
@@ -1494,6 +1513,9 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     llm_resp.tools_call_extra_content = (
                         requery_resp.tools_call_extra_content
                     )
+                    llm_resp.tools_call_errors = requery_resp.tools_call_errors
+                    llm_resp.completion_status = requery_resp.completion_status
+                    llm_resp.finish_reason = requery_resp.finish_reason
                     llm_resp.reasoning_content = requery_resp.reasoning_content
                     llm_resp.reasoning_signature = requery_resp.reasoning_signature
                     llm_resp.replay_origin = requery_resp.replay_origin
@@ -1508,6 +1530,52 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                     llm_resp.anthropic_content_blocks_origin = (
                         requery_resp.anthropic_content_blocks_origin
                     )
+            elif reject_all_stage1 and llm_resp.tools_call_errors:
+                first_error = next(iter(llm_resp.tools_call_errors.values()))
+                for call_id in llm_resp.tools_call_ids:
+                    llm_resp.tools_call_errors.setdefault(
+                        call_id,
+                        "Skipped because another tool call in the tool-selection "
+                        f"stage had invalid arguments ({first_error})",
+                    )
+
+            all_tool_args_invalid = llm_resp.completion_status is (
+                ProviderCompletionStatus.INCOMPLETE
+            ) or (
+                bool(llm_resp.tools_call_errors)
+                and bool(llm_resp.tools_call_ids)
+                and all(
+                    call_id in llm_resp.tools_call_errors
+                    for call_id in llm_resp.tools_call_ids
+                )
+            )
+            if all_tool_args_invalid:
+                self._consecutive_tool_arg_error_rounds += 1
+                if (
+                    self._consecutive_tool_arg_error_rounds
+                    >= self.MAX_CONSECUTIVE_TOOL_ARG_ERROR_ROUNDS
+                ):
+                    if (
+                        llm_resp.completion_status
+                        is ProviderCompletionStatus.INCOMPLETE
+                    ):
+                        error_text = (
+                            "Tool calls were rejected repeatedly because provider "
+                            "responses were incomplete. Increase the output limit or "
+                            "simplify the request."
+                        )
+                    else:
+                        first_error = next(iter(llm_resp.tools_call_errors.values()))
+                        error_text = (
+                            "Tool calls were rejected repeatedly because their "
+                            f"arguments were invalid: {first_error}"
+                        )
+                    yield self._fail_step(
+                        LLMResponse(role="err", completion_text=error_text)
+                    )
+                    return
+            else:
+                self._consecutive_tool_arg_error_rounds = 0
 
             tool_call_result_blocks = []
             cached_images = []  # Collect cached images for LLM visibility
@@ -1761,6 +1829,16 @@ class ToolLoopAgentRunner(BaseAgentRunner[TContext]):
                 )
             )
             try:
+                arg_error = llm_response.tools_call_errors.get(func_tool_id)
+                if arg_error:
+                    _append_tool_call_result(
+                        func_tool_id,
+                        f"error: Tool '{func_tool_name}' was not executed because "
+                        f"its arguments are invalid ({arg_error}). Correct the "
+                        "arguments and re-issue the tool call.",
+                    )
+                    continue
+
                 if (
                     llm_response.completion_status
                     is ProviderCompletionStatus.INCOMPLETE

@@ -5,7 +5,6 @@ import random
 from collections.abc import AsyncGenerator
 from typing import Any, Literal
 
-from json_repair import repair_json
 from openai.types.responses import Response
 
 import astrbot.core.message.components as Comp
@@ -20,6 +19,7 @@ from astrbot.core.provider.entities import (
     ProviderCompletionStatus,
     TokenUsage,
     ToolCallsResult,
+    parse_tool_call_arguments,
 )
 
 from ..headers import build_conversation_headers
@@ -258,15 +258,8 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         return payload, response_input
 
     @staticmethod
-    def _parse_arguments(arguments: Any) -> dict:
-        if isinstance(arguments, dict):
-            return arguments
-        try:
-            parsed = repair_json(str(arguments or "{}"), return_objects=True)
-            return parsed if isinstance(parsed, dict) else {}
-        except Exception as exc:
-            logger.error("解析 Responses 工具参数失败: %s", exc)
-            return {}
+    def _parse_arguments(arguments: Any) -> tuple[dict, str | None]:
+        return parse_tool_call_arguments(arguments)
 
     @staticmethod
     def _extract_usage(response: Any) -> TokenUsage | None:
@@ -300,6 +293,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
         tool_args: list[dict] = []
         tool_names: list[str] = []
         tool_ids: list[str] = []
+        tool_call_errors: dict[str, str] = {}
         for item in getattr(response, "output", []) or []:
             item_type = getattr(item, "type", None)
             if item_type == "message":
@@ -324,11 +318,15 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                     if getattr(summary, "type", None) == "summary_text":
                         reasoning_parts.append(getattr(summary, "text", ""))
             elif item_type == "function_call":
-                tool_args.append(cls._parse_arguments(getattr(item, "arguments", "{}")))
-                tool_names.append(getattr(item, "name", ""))
-                tool_ids.append(
-                    getattr(item, "call_id", None) or getattr(item, "id", "")
+                call_id = getattr(item, "call_id", None) or getattr(item, "id", "")
+                arguments, arg_error = cls._parse_arguments(
+                    getattr(item, "arguments", "{}")
                 )
+                tool_args.append(arguments)
+                if arg_error:
+                    tool_call_errors[call_id] = arg_error
+                tool_names.append(getattr(item, "name", ""))
+                tool_ids.append(call_id)
         text = getattr(response, "output_text", None) or "".join(text_parts)
         if text:
             llm_response.result_chain = MessageChain().message(
@@ -350,6 +348,7 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
             llm_response.tools_call_args = tool_args
             llm_response.tools_call_name = tool_names
             llm_response.tools_call_ids = tool_ids
+            llm_response.tools_call_errors = tool_call_errors
         if (
             not text.strip()
             and not reasoning_parts
@@ -563,16 +562,16 @@ class ProviderOpenAIResponses(ProviderOpenAIOfficial):
                 parsed.reasoning_content = "".join(reasoning_parts)
             if tool_calls and not parsed.tools_call_args:
                 parsed.role = "tool"
-                parsed.tools_call_args = [
-                    self._parse_arguments(call["arguments"])
-                    for call in tool_calls.values()
-                ]
-                parsed.tools_call_name = [
-                    call["name"] for call in tool_calls.values()
-                ]
-                parsed.tools_call_ids = [
-                    call["id"] for call in tool_calls.values()
-                ]
+                parsed.tools_call_args = []
+                parsed.tools_call_name = []
+                parsed.tools_call_ids = []
+                for call in tool_calls.values():
+                    arguments, arg_error = self._parse_arguments(call["arguments"])
+                    parsed.tools_call_args.append(arguments)
+                    parsed.tools_call_name.append(call["name"])
+                    parsed.tools_call_ids.append(call["id"])
+                    if arg_error:
+                        parsed.tools_call_errors[call["id"]] = arg_error
             yield parsed
             return
         raise RuntimeError("Responses stream ended without response.completed")

@@ -1821,6 +1821,7 @@ class InteractionExpressionAgent:
             tools_call_name=list(llm_resp.tools_call_name),
             tools_call_ids=list(llm_resp.tools_call_ids),
             tools_call_extra_content=dict(llm_resp.tools_call_extra_content),
+            tools_call_errors=dict(llm_resp.tools_call_errors),
             reasoning_content=llm_resp.reasoning_content,
             reasoning_signature=llm_resp.reasoning_signature,
             replay_origin=llm_resp.replay_origin,

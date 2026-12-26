@@ -2895,6 +2895,151 @@ async def test_incomplete_provider_tool_call_is_rejected_before_handler(
 
 
 @pytest.mark.asyncio
+async def test_malformed_provider_tool_arguments_are_rejected_and_can_recover(
+    runner, mock_hooks
+):
+    class RecordingExecutor:
+        called = False
+
+        @classmethod
+        def execute(cls, tool, run_context, **tool_args):
+            cls.called = True
+            return MockToolExecutor.execute(tool, run_context, **tool_args)
+
+    class RepairingProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 1:
+                return LLMResponse(
+                    role="tool",
+                    tools_call_name=["test_tool"],
+                    tools_call_args=[{}],
+                    tools_call_ids=["call_invalid"],
+                    tools_call_errors={
+                        "call_invalid": "Invalid JSON arguments (Unterminated string)"
+                    },
+                )
+            return LLMResponse(role="assistant", completion_text="recovered")
+
+    provider = RepairingProvider()
+    tool = FunctionTool(
+        name="test_tool",
+        description="A test tool.",
+        parameters={"type": "object", "properties": {}},
+        handler=AsyncMock(),
+    )
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(
+            prompt="Use the tool",
+            func_tool=ToolSet(tools=[tool]),
+            contexts=[],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=RecordingExecutor(),
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(2):
+        pass
+
+    assert provider.call_count == 2
+    assert RecordingExecutor.called is False
+    tool_message = next(
+        message
+        for message in runner.run_context.messages
+        if getattr(message, "role", None) == "tool"
+    )
+    assert "arguments are invalid" in str(tool_message.content)
+
+
+@pytest.mark.asyncio
+async def test_repeated_invalid_tool_arguments_stop_the_runner(runner, mock_hooks):
+    class RecordingExecutor:
+        called = False
+
+        @classmethod
+        def execute(cls, tool, run_context, **tool_args):
+            cls.called = True
+            return MockToolExecutor.execute(tool, run_context, **tool_args)
+
+    class RepeatingInvalidProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            self.call_count += 1
+            call_id = f"call_invalid_{self.call_count}"
+            return LLMResponse(
+                role="tool",
+                tools_call_name=["test_tool"],
+                tools_call_args=[{}],
+                tools_call_ids=[call_id],
+                tools_call_errors={call_id: "Invalid JSON arguments"},
+            )
+
+    provider = RepeatingInvalidProvider()
+    tool = FunctionTool(
+        name="test_tool",
+        description="A test tool.",
+        parameters={"type": "object", "properties": {}},
+        handler=AsyncMock(),
+    )
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(
+            prompt="Use the tool",
+            func_tool=ToolSet(tools=[tool]),
+            contexts=[],
+        ),
+        run_context=ContextWrapper(context=None),
+        tool_executor=RecordingExecutor(),
+        agent_hooks=mock_hooks,
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(5):
+        pass
+
+    assert runner.done()
+    assert provider.call_count == 2
+    assert RecordingExecutor.called is False
+    assert runner.final_llm_resp is not None
+    assert runner.final_llm_resp.role == "err"
+    assert "repeatedly" in runner.final_llm_resp.completion_text
+
+
+@pytest.mark.asyncio
+async def test_malformed_terminal_tool_response_is_rejected(runner, mock_hooks):
+    class InvalidTerminalProvider(MockProvider):
+        async def text_chat(self, **kwargs):
+            self.call_count += 1
+            return LLMResponse(
+                role="tool",
+                tools_call_name=["persona_expression"],
+                tools_call_args=[{}],
+                tools_call_ids=["call_terminal"],
+                tools_call_errors={"call_terminal": "Invalid JSON arguments"},
+            )
+
+    provider = InvalidTerminalProvider()
+    await runner.reset(
+        provider=provider,
+        request=ProviderRequest(prompt="Generate expression", contexts=[]),
+        run_context=ContextWrapper(context=None),
+        tool_executor=MockToolExecutor(),
+        agent_hooks=mock_hooks,
+        terminal_tool_names={"persona_expression"},
+        streaming=False,
+    )
+
+    async for _ in runner.step_until_done(1):
+        pass
+
+    assert runner.done()
+    assert runner.final_llm_resp is not None
+    assert runner.final_llm_resp.role == "err"
+
+
+@pytest.mark.asyncio
 async def test_tool_start_hook_cannot_mutate_arguments_used_for_execution(runner):
     response = LLMResponse(
         role="assistant",

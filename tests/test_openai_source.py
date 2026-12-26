@@ -1954,6 +1954,126 @@ async def test_parse_openai_completion_extracts_compatible_thinking_tags(
         await provider.terminate()
 
 
+@pytest.mark.asyncio
+async def test_openai_parser_preserves_malformed_tool_call_errors_without_raw_args():
+    provider = _make_provider()
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="lookup",
+                description="Look up a value.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    raw_arguments = '{"secret":"unfinished'
+    completion = ChatCompletion.model_validate(
+        {
+            "id": "chatcmpl-invalid-tool",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "gpt-4o-mini",
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_invalid",
+                                "type": "function",
+                                "function": {
+                                    "name": "lookup",
+                                    "arguments": raw_arguments,
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+
+    try:
+        response = await provider._parse_openai_completion(completion, tools)
+
+        assert response.tools_call_args == [{}]
+        assert "call_invalid" in response.tools_call_errors
+        assert "Invalid JSON arguments" in response.tools_call_errors["call_invalid"]
+        assert raw_arguments not in response.tools_call_errors["call_invalid"]
+    finally:
+        await provider.terminate()
+
+
+@pytest.mark.asyncio
+async def test_openai_stream_tool_call_without_finish_reason_is_incomplete(monkeypatch):
+    provider = _make_provider()
+    tools = ToolSet(
+        [
+            FunctionTool(
+                name="lookup",
+                description="Look up a value.",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+    )
+    try:
+        chunk = ChatCompletionChunk.model_validate(
+            {
+                "id": "chatcmpl-missing-finish",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "gpt-4o-mini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "lookup",
+                                        "arguments": "{}",
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
+
+        async def fake_stream():
+            yield chunk
+
+        async def fake_create(**kwargs):
+            return fake_stream()
+
+        monkeypatch.setattr(provider.client.chat.completions, "create", fake_create)
+        responses = [
+            response
+            async for response in provider._query_stream(
+                payloads={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hello"}],
+                },
+                tools=tools,
+            )
+        ]
+
+        assert responses[-1].tools_call_ids == ["call_1"]
+        assert responses[-1].completion_status.value == "incomplete"
+        assert responses[-1].finish_reason == "missing_finish_reason"
+    finally:
+        await provider.terminate()
+
+
 @pytest.mark.parametrize(
     "api_base",
     [None, ""],
