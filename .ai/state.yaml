@@ -50,6 +50,11 @@ self_upstream_absorption_20261227:
     requests use unique internal queue IDs while preserving client-visible IDs.
     Local scheduler and EventBus already close visible turns on failure or
     cancellation, so that portion was kept as-is.
+    Adapted the Dashboard retirement in upstream a47c89f72: removed the
+    unreachable Alkaid pages and locale bundles, removed the legacy knowledge
+    base switch and old documentation, and redirected legacy Alkaid SPA routes
+    to the native knowledge base. Confirmed that the local static route table
+    already preserves the four established Alkaid entry paths.
   validation: >-
     Focused Anthropic, OpenAI, Responses, and tool-loop suites passed: 195
     passed. Changed Python files passed Ruff and compileall; state YAML parsing
@@ -60,6 +65,9 @@ self_upstream_absorption_20261227:
     compileall, and git diff --check passed. WebChat queue, event, Open API
     request-ID, and Chat route suites passed: 19 passed. Changed files passed
     Ruff, compileall, and git diff --check.
+    The Dashboard typecheck and production build passed with 2715 modules
+    transformed; the existing mdi-platform and mdi-subset icon scan warnings
+    remain. Final Dashboard diff passed git diff --check.
   limitations: >-
     No live provider request was made. Strict parsing intentionally rejects
     malformed JSON that older code attempted to repair before tool execution.
@@ -67,7 +75,8 @@ self_upstream_absorption_20261227:
     candidates against local behavior and runtime boundaries before adapting
     them. The broader upstream scheduler and agent cleanup changes were not
     ported because the local scheduler already has visible-turn closure and
-    the remaining internal stage structure is different.
+    the remaining internal stage structure is different. Legacy Alkaid route
+    behavior was typechecked and built but not browser-tested.
 
 self_upstream_absorption_20261218:
   date: '2026-12-18'
