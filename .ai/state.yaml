@@ -4975,3 +4975,42 @@ stream_host_co_reading_policy_and_layout_20261118:
     Restart AstrBot to load Core and both plugins together, then refresh the
     control panel and OBS browser source. Verify actual viewer activity and
     playback on the live instance.
+
+ardy_cpp_motion_stream_20261226:
+  date: '2026-12-26'
+  class: feature
+  risk: medium
+  status: gpu_runtime_validated_pending_ag99live_connection
+  scope: >-
+    Extend the standalone ardy-cpp engine with a synchronous per-window
+    MotionChunkSink boundary and a --stream-json JSONL CLI mode. The engine
+    emits raw posed joints, local rotations, root positions, and foot contacts;
+    AG99live remains responsible for Live2D semantic-axis translation.
+  assumptions: >-
+    Model assets are downloaded by the user. The current ARDY token contract is
+    four frames per token, so stream requests require token-aligned frame counts
+    to avoid retaining and replaying a partial latent token across calls.
+  progress: >-
+    Added step_stream() while keeping step() source-compatible, added machine
+    readable JSONL chunk output with a stream_end record, and documented the
+    embedding and CLI contracts in both READMEs. Added a dedicated GPU input/
+    output document at ardy-cpp/docs/gpu_motion_io.md, exposed cuda in the CLI
+    help, and clarified that CUDA/cuDNN DLLs come from the process PATH.
+    The validated GPU path uses ONNX Runtime 1.20.1 GPU with models/fp16 on an
+    RTX 4070. Kimodo-SOMA-RP remains excluded because it is not a real-time
+    dependency.
+  validation: >-
+    The full MSVC Release build passes. CUDAExecutionProvider was validated on
+    the RTX 4070 with a 40-frame stream: one motion_chunk and one stream_end
+    record were emitted and every JSONL line parsed successfully. Measured
+    model load was about 1.5 seconds; a loaded 2-second request took about
+    212 ms, and a 10-second cold request about 2342 ms including startup.
+    The current ORT 1.20.1 GPU + CUDA 12.x path is stable. An ORT 1.32 CUDA
+    provider build was previously tested but failed provider initialization in
+    the current environment, so no CUDA upgrade was applied.
+  remaining: >-
+    Connect the JSONL or MotionChunkSink boundary to AG99live and validate the
+    downstream skeleton-to-Live2D translation with the live adapter. Keep the
+    current ORT 1.20.1 path as the rollback baseline; only test a CUDA 12.8+
+    migration in an isolated build if a measurable performance or compatibility
+    benefit is required.
