@@ -5019,6 +5019,7 @@ class InteractionOutputController:
                     extras.pop("persona_speech_segments", None)
                     extras.update({
                         "semantic_text": text,
+                        "persona_result_id": persona_result_id,
                         "persona_incremental_delivery": True,
                         "persona_delivery_parent_message_id": parent_message_id,
                     })
