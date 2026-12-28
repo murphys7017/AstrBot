@@ -81,8 +81,21 @@ def _schema_variants(schema: object) -> list[dict[str, Any]]:
             return [{**schema, "type": "string"}]
         if "properties" in schema:
             return [{**schema, "type": "object"}]
-        raise ValueError("text_format_schema_type_required")
+        # Provider-tolerant auxiliary fields may intentionally omit a runtime
+        # type. Keep them parseable in the text grammars as an opaque value and
+        # let the canonical validator decide whether the value is useful.
+        return [{**schema, "type": "untyped"}]
     return [schema]
+
+
+def _schema_allows_null(schema: object) -> bool:
+    """Return whether a schema branch explicitly permits a null value."""
+    if not isinstance(schema, dict):
+        return False
+    branches = schema.get("oneOf", schema.get("anyOf"))
+    if isinstance(branches, list):
+        return any(_schema_allows_null(branch) for branch in branches)
+    return schema.get("type") == "null"
 
 
 @dataclass
@@ -164,8 +177,45 @@ def _scalar(node: _Node, schema_type: str, output_format: str) -> Any:
     raise ValueError(f"invalid_{output_format}_scalar")
 
 
+def _decode_untyped(node: _Node, output_format: str) -> Any:
+    """Decode a provider-tolerant node without imposing a value type."""
+    if node.children:
+        if node.lines or node.text.strip():
+            raise ValueError(f"invalid_{output_format}_structure")
+        names = [child.name for child in node.children]
+        if len(names) != len(set(names)):
+            raise ValueError(f"duplicate_{output_format}_field")
+        return {
+            child.name: _decode_untyped(child, output_format)
+            for child in node.children
+        }
+    if output_format == "markdown":
+        if not node.lines:
+            return ""
+        text = "\n".join(
+            line[2:] if line.startswith("> ") else line for line in node.lines
+        )
+    else:
+        text = node.text
+    if text == "null":
+        return None
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    if _INTEGER.fullmatch(text):
+        return int(text)
+    if _NUMBER.fullmatch(text) and any(char in text for char in ".eE"):
+        value = float(text)
+        if math.isfinite(value):
+            return value
+    return text
+
+
 def _decode_variant(node: _Node, schema: dict[str, Any], output_format: str) -> Any:
     schema_type = schema["type"]
+    if schema_type == "untyped":
+        return _decode_untyped(node, output_format)
     if schema_type in {"object", "array"}:
         if node.lines or node.text.strip():
             raise ValueError(f"invalid_{output_format}_structure")
@@ -261,6 +311,8 @@ def _example_value(schema: dict[str, Any]) -> Any:
         if items is False:
             return []
         return [_example_value(branch) for branch in _schema_variants(items)]
+    if schema_type == "untyped":
+        return {}
     if "const" in variant:
         return variant["const"]
     if variant.get("enum"):
@@ -363,7 +415,19 @@ def build_native_persona_schema(schema: dict[str, Any]) -> dict[str, Any]:
 def restore_native_optional_fields(value: Any, schema: dict[str, Any]) -> Any:
     """Remove provider-required null placeholders for originally optional fields."""
     if isinstance(value, dict):
-        variants = _schema_variants(schema)
+        try:
+            variants = _schema_variants(schema)
+        except ValueError as exc:
+            # Some optional provider-tolerant fields may use a descriptive
+            # schema without a runtime ``type``. A native provider may still
+            # return such a field, including ``null``. Leave it untouched and
+            # let the canonical validator apply the field's semantic fallback.
+            if str(exc) in {
+                "text_format_schema_required",
+                "text_format_schema_type_required",
+            }:
+                return value
+            raise
         selected = next(
             (
                 branch for branch in variants
@@ -377,7 +441,24 @@ def restore_native_optional_fields(value: Any, schema: dict[str, Any]) -> Any:
         for name, item in value.items():
             child = properties.get(name)
             if isinstance(child, dict):
-                types = {branch.get("type") for branch in _schema_variants(child)}
+                # Optional fields projected into native schemas may be returned
+                # as null. Remove that placeholder before trying to inspect the
+                # original field schema.
+                if item is None and (
+                    name not in required or _schema_allows_null(child)
+                ):
+                    continue
+                try:
+                    child_variants = _schema_variants(child)
+                except ValueError as exc:
+                    if str(exc) in {
+                        "text_format_schema_required",
+                        "text_format_schema_type_required",
+                    }:
+                        restored[name] = item
+                        continue
+                    raise
+                types = {branch.get("type") for branch in child_variants}
                 if item is None and name not in required and "null" not in types:
                     continue
                 item = restore_native_optional_fields(item, child)

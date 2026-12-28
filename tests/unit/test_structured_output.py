@@ -5,9 +5,14 @@ from astrbot.core.interaction.expression_agent import (
     build_persona_expression_tool_parameters,
     extract_persona_expression_result,
 )
+from astrbot.core.interaction.persona_expression_types import (
+    PERSONA_TENDENCY_DIMENSIONS,
+)
 from astrbot.core.interaction.structured_output import (
+    build_native_persona_schema,
     build_persona_text_example,
     parse_persona_text,
+    restore_native_optional_fields,
 )
 from astrbot.core.output_contract import (
     OutputContract,
@@ -28,9 +33,7 @@ def test_persona_json_example_passes_production_expression_parser():
     result = extract_persona_expression_result(example, output_format="json")
     assert result.speech
     assert result.segments[0].actions == ["nod"]
-    assert set(result.segments[0].tendency) == set(
-        schema["properties"]["segments"]["items"]["properties"]["tendency"]["required"]
-    )
+    assert set(result.segments[0].tendency) == set(PERSONA_TENDENCY_DIMENSIONS)
     assert "effect_calls" not in parse_persona_text(example, "json")
 
 
@@ -60,6 +63,85 @@ def test_json_output_contract_fallback_keeps_schema_without_pretty_print_overhea
     assert len(schema_text) < len(json.dumps(schema, ensure_ascii=False, indent=2))
     assert rendered.system_prompt is not None
     assert schema_text in rendered.system_prompt
+
+
+def test_restore_native_optional_fields_accepts_null_optional_persona_field():
+    schema = build_native_persona_schema(build_persona_expression_tool_parameters())
+    payload = {
+        "turn_action": "reply",
+        "segments": [
+            {
+                "speech": "嗯。",
+                "actions": [],
+                "tendency": None,
+            }
+        ],
+    }
+
+    assert restore_native_optional_fields(payload, schema) == {
+        "turn_action": "reply",
+        "segments": [
+            {
+                "speech": "嗯。",
+                "actions": [],
+            }
+        ],
+    }
+
+
+def test_restore_native_optional_fields_preserves_loose_persona_field_value():
+    schema = build_native_persona_schema(build_persona_expression_tool_parameters())
+    payload = {
+        "turn_action": "reply",
+        "segments": [
+            {
+                "speech": "嗯。",
+                "actions": [],
+                "tendency": {"Joy": 4},
+            }
+        ],
+    }
+
+    assert restore_native_optional_fields(payload, schema) == payload
+
+
+def test_json_persona_extraction_accepts_null_optional_tendency():
+    import json
+
+    contract = OutputContract(
+        mode="json_object",
+        strict=True,
+        schema=build_persona_expression_tool_parameters(),
+    )
+    result = extract_persona_expression_result(
+        json.dumps(
+            {
+                "turn_action": "reply",
+                "segments": [
+                    {
+                        "speech": "嗯。",
+                        "actions": [],
+                        "tendency": None,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        output_contract=contract,
+        output_format="json",
+    )
+
+    assert result.segments[0].tendency
+    assert set(result.segments[0].tendency) == {
+        "Joy",
+        "Trust",
+        "Fear",
+        "Surprise",
+        "Sadness",
+        "Disgust",
+        "Anger",
+        "Anticipation",
+    }
 
 
 def test_parse_semantic_xml_persona_output():
