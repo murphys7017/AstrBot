@@ -5014,3 +5014,44 @@ ardy_cpp_motion_stream_20261226:
     current ORT 1.20.1 path as the rollback baseline; only test a CUDA 12.8+
     migration in an isolated build if a measurable performance or compatibility
     benefit is required.
+
+ag99live_pmx_server_assets_20261230:
+  date: '2026-12-30'
+  class: feature
+  risk: medium
+  status: source_updated_pending_model_copy_and_runtime_acceptance
+  scope: >-
+    Establish the Adapter server as the owner of PMX model assets. Expose an
+    independent /pmx_models static route, keep PMX resources separate from
+    Live2D, and prevent the deployment script from deleting user-managed PMX
+    model packages during later source deployments. Do not add PMX to the
+    existing Live2D model-info protocol or change the Live2D runtime.
+  assumptions: >-
+    PMX models are user-managed server assets. The Linux Adapter deployment
+    currently lives under /home/aki/apps/astrbot/data/plugins/
+    astrbot_plugin_ag99live_adapter. The first model package is
+    姬辰星-云篆 with its PMX file, Tex directory, and ag99 Profile metadata.
+  progress: >-
+    Added PMX_MODELS_DIR and the /pmx_models static route in the AG99live
+    source Adapter. Added the PMX server-directory contract to the Adapter
+    README and the 2D/3D runtime plan. Added pmx_models to deploy_adapter.ps1
+    preserve directories so user model packages survive future full deploys.
+    Added tools/build_pmx_profile.py to generate a model-local Generated
+    Profile and validate an explicit Override as a Resolved Profile. The
+    current 姬辰星-云篆 package regenerated successfully as profile revision 2
+    with requires_review=false.
+    The Electron PMX preview still accepts a manually supplied HTTP model URL;
+    server-side PMX catalog discovery and formal 2D/3D selection remain later
+    stages.
+  validation: >-
+    The profile builder ran against the current 姬辰星-云篆 package and
+    returned status=resolved, revision=2, and the expected source hash. The
+    changed Python modules compile successfully, git diff --check passed, and
+    the deployment script parses successfully. No Linux deployment, HTTP fetch,
+    or Electron visual acceptance was run.
+  remaining: >-
+    Copy the complete 姬辰星-云篆 package to the Linux Adapter's pmx_models
+    directory, reload or restart the Adapter, and fetch the PMX URL through
+    port 12397. Verify PMX-relative Tex resources, camera framing, release and
+    reload. Then implement PMX model scanning/catalog delivery before formal
+    2D/3D selection or motion integration.

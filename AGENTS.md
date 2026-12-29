@@ -24,7 +24,7 @@ Rules:
 
 ## AG99live Source of Truth
 
-- The only AG99live plugin source is `C:\Users\Administrator\Documents\GitHub\AG99live\astrbot_plugin_ag99live_adapter`.
-- `data/plugins/astrbot_plugin_ag99live_adapter` is a generated AstrBot runtime deployment. Do not edit it as source; update AG99live and deploy with `C:\Users\Administrator\Documents\GitHub\AG99live\deploy_adapter.ps1`.
+- The only AG99live plugin source is `D:\GitHub\AG99live\astrbot_plugin_ag99live_adapter`. The old `C:\Users\Administrator\Documents\GitHub\AG99live` path is not the source checkout.
+- `data/plugins/astrbot_plugin_ag99live_adapter` is a generated AstrBot runtime deployment. Do not edit it as source; update AG99live and deploy with `D:\GitHub\AG99live\deploy_adapter.ps1`.
 - Preserve deployment user data managed by the deploy script, including `debug_exports` and `live2ds\*\ag99`. Do not remove a deployment directory without accounting for its runtime role and user data.
 - Apply the same source/deployment distinction to other AstrBot checkouts that install this plugin.
