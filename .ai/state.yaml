@@ -5019,7 +5019,7 @@ ag99live_pmx_server_assets_20261230:
   date: '2026-12-30'
   class: feature
   risk: medium
-  status: source_updated_pending_model_copy_and_runtime_acceptance
+  status: deployed_pending_electron_visual_acceptance
   scope: >-
     Establish the Adapter server as the owner of PMX model assets. Expose an
     independent /pmx_models static route, keep PMX resources separate from
@@ -5042,16 +5042,18 @@ ag99live_pmx_server_assets_20261230:
     with requires_review=false.
     The Electron PMX preview still accepts a manually supplied HTTP model URL;
     server-side PMX catalog discovery and formal 2D/3D selection remain later
-    stages.
+    stages. The adapter source revision and the complete first PMX package have
+    now been synchronized to the Linux server.
   validation: >-
     The profile builder ran against the current 姬辰星-云篆 package and
     returned status=resolved, revision=2, and the expected source hash. The
     changed Python modules compile successfully, git diff --check passed, and
-    the deployment script parses successfully. No Linux deployment, HTTP fetch,
-    or Electron visual acceptance was run.
+    the deployment script parses successfully. AG99live revision 564df9bc was
+    deployed to 192.168.1.3, AstrBot restarted and became active, the PMX
+    resource URL returned HTTP 200, and all 17 local and remote model-package
+    files matched by SHA-256. Electron visual acceptance has not been run.
   remaining: >-
-    Copy the complete 姬辰星-云篆 package to the Linux Adapter's pmx_models
-    directory, reload or restart the Adapter, and fetch the PMX URL through
-    port 12397. Verify PMX-relative Tex resources, camera framing, release and
-    reload. Then implement PMX model scanning/catalog delivery before formal
-    2D/3D selection or motion integration.
+    Open the Electron PMX preview and verify model display, PMX-relative Tex
+    resources, camera framing, transparent background, release, and reload.
+    Then implement PMX model scanning/catalog delivery before formal 2D/3D
+    selection or motion integration.
